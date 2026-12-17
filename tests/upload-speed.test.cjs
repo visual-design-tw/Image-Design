@@ -17,7 +17,7 @@ const code = fs.readFileSync(path.join(root, 'gas/Code.gs'), 'utf8');
 const answer = { status: 'success', complete: true, mode: 'assignment-asset', sessionKey: 'SESSION_SPEED', assignmentId: 'A01', assetReceipt: 'SYNTHETIC_RECEIPT', driveFileId: 'SYNTHETIC_FILE', fileName: 'synthetic.zip', fileUrl: 'https://example.invalid/file' };
 function authContext(size = 50 * MiB) {
   const c = backend(); c.sheetReads = 0; c.driveCalls = 0; c.decoded = 0; c.finishCalls = 0;
-  vm.runInContext(code.slice(code.indexOf('function loadResumableUploadAuthState_()'), code.indexOf('function uploadResumableLargeUploadChunk(')), c);
+  vm.runInContext(code.slice(code.indexOf('function loadLiveAccounts_('), code.indexOf('function uploadResumableLargeUploadChunk(')), c);
   vm.runInContext(code.slice(code.indexOf('function requireSessionContext_('), code.indexOf('function handleLogoutSession_(')), c);
   c.getConfig_ = () => ({ spreadsheetId: 'SYNTHETIC_WORKBOOK' });
   c.authRead = () => {
@@ -25,14 +25,18 @@ function authContext(size = 50 * MiB) {
     const headers = Array.from(c.TABLE_SCHEMAS.Users.headers);
     return [headers, ...c.db.Users.map(user => headers.map(key => user[key] || ''))];
   };
-  c.SpreadsheetApp = { openById(id) { assert.equal(id, 'SYNTHETIC_WORKBOOK'); return { getSheetByName(name) {
-    assert.equal(name, 'Users'); return { getLastRow: () => c.db.Users.length + 1, getRange(row, col, rows, cols) {
-      assert.deepEqual([row, col, rows, cols], [1, 1, c.db.Users.length + 1, 8]); return { getValues: () => c.authRead() };
-    } };
-  } }; } };
+  c.ScriptApp = { getOAuthToken: () => 'LOCAL' };
+  c.UrlFetchApp = { fetch(url) {
+    assert.deepEqual(new URL(url).searchParams.getAll('ranges').map(range => range.split("'")[1]), ['Users', 'Auth_Sessions']);
+    const headers = Array.from(c.TABLE_SCHEMAS.Auth_Sessions.headers);
+    const sessions = [headers, ...c.sessions.map(session => headers.map(key => session[key] ?? ''))];
+    return { getResponseCode: () => 200, getContentText: () => JSON.stringify({
+      valueRanges: [{ values: c.authRead() }, { values: sessions }]
+    }) };
+  } };
   c.hashSessionToken_ = token => 'hash:' + token;
   c.sessions = [{ User_ID: 'U03', Token_Hash: 'hash:SYNTHETIC_SPEED_TOKEN', Expires_At_Millis: Date.now() + 3600000 }];
-  c.loadAuthSessions_ = () => clone(c.sessions);
+  c.loadAuthSessions_ = () => { throw new Error('Unexpected extra session read'); };
   c.session = { status: 'active', sessionKey: 'SESSION_SPEED', sessionTokenHash: 'hash:SYNTHETIC_SPEED_TOKEN', userId: 'U03', fileSize: size, mode: 'assignment-asset', assignmentId: 'A01', expiresAtMillis: Date.now() + 3600000, uploadSessionUrl: 'https://example.invalid/upload', mimeType: 'application/zip' };
   c.loadResumableUploadSession_ = key => key === c.session.sessionKey ? clone(c.session) : null;
   c.loadState_ = () => { throw new Error('Unexpected whole-workbook read'); };

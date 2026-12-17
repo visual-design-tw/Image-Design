@@ -2189,6 +2189,19 @@
         </div>
     </div>
 
+    <dialog id="account-remove-dialog" role="alertdialog" aria-labelledby="account-remove-title" aria-describedby="account-remove-description" oncancel="event.preventDefault(); closeAccountRemoval()" class="m-auto w-[calc(100%-2rem)] max-w-[420px] rounded-3xl border border-[#E8E8ED] bg-white p-0 text-[#1D1D1F] shadow-xl backdrop:bg-black/30 backdrop:backdrop-blur-sm">
+        <div class="space-y-3 px-6 pb-5 pt-6">
+            <h3 id="account-remove-title" class="text-lg font-bold">移除帳號？</h3>
+            <p id="account-remove-identity" class="break-words rounded-xl bg-[#F5F5F7] px-3 py-2 text-sm font-semibold"></p>
+            <p id="account-remove-description" class="text-xs leading-relaxed text-[#6E6E73]">移除後此帳號將無法登入，且無法從回收桶復原。原有檔案與工作紀錄不會刪除；如有分派事項，請另行改派。</p>
+            <p id="account-remove-feedback" role="status" aria-live="polite" class="text-xs leading-relaxed text-[#6E6E73] empty:hidden"></p>
+        </div>
+        <div class="grid grid-cols-2 divide-x divide-[#E8E8ED] border-t border-[#E8E8ED]">
+            <button id="account-remove-cancel" type="button" autofocus onclick="closeAccountRemoval()" class="min-h-[48px] px-4 text-sm font-semibold hover:bg-[#F5F5F7] disabled:opacity-50">取消</button>
+            <button id="account-remove-confirm" type="button" onclick="confirmAccountRemoval()" class="min-h-[48px] px-4 text-sm font-bold text-[#C9342B] hover:bg-[#FFF6F5] disabled:opacity-50">確認移除</button>
+        </div>
+    </dialog>
+
     <!-- Toast 通知容器 (完美解決 TypeError: null is not an object 錯誤) -->
     <div id="toast-notif" class="fixed bottom-6 right-6 z-[100] bg-[#1D1D1F] text-white px-5 py-3 rounded-2xl shadow-xl flex items-center gap-2 text-xs font-medium translate-y-12 opacity-0 pointer-events-none transition-all duration-300">
         <i data-lucide="info" class="w-4 h-4 text-[#64D2FF]"></i>
@@ -2199,9 +2212,8 @@
         // 熱量圖全域過濾器狀態與資料產生
         let activeHeatmapFilter = "daily";
         let heatmapDatasetCache = null;
-        let heatmapLoadInFlight = false;
-        let heatmapLoadGeneration = 0;
         let workspaceHydrationInFlight = false;
+        let pendingAccountRemoval = null;
         let workspaceHydrationGeneration = 0;
         let workspaceHydrationErrorMessage = "";
         const STORAGE_KEY = "shapeprint_state_v5_pro";
@@ -2210,7 +2222,7 @@
         const REMOTE_STATE_CACHE_PREFIX = "shapeprint_remote_state_v1:";
         const REMOTE_STATE_CACHE_MAX_AGE_MS = 8 * 60 * 60 * 1000;
         const REMEMBERED_LOGIN_KEY = "shapeprint_remembered_login_v1";
-        const APP_RELEASE = "2026.11.26-design-service-settings-timeout.1";
+        const APP_RELEASE = "2026.12.18-workspace-sync.1";
         const REMEMBERED_EMAIL_KEY = "shapeprint_remembered_email_v2";
         const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbyfTfGZtJMc8tPEFDW2lqi_11bDQ7B8Pj_4jVBDArX13jYu9ZxomYoCU0SgMbDuqus/exec";
         const ENABLE_DEMO_MODE = false;
@@ -4021,19 +4033,19 @@
         document.addEventListener('visibilitychange', function() {
             if (document.hidden) return;
             if (!isShapePrintAccount(currentUser)) refreshRegistrationOptions({ force: Boolean(currentUser) });
-            else if (activeTab === 'catalog' && !catalogWorkspace.form && !catalogWorkspace.link) refreshCatalogWorkspace();
-            else if (activeTab === 'competition-fund') refreshCompetitionFund();
+            else if (activeTab === 'catalog' && !catalogWorkspace.form && !catalogWorkspace.link) refreshCatalogWorkspace({ automatic: true });
+            else if (activeTab === 'competition-fund') refreshCompetitionFund(undefined, undefined, false, { automatic: true });
         });
         setInterval(function() {
             if (!document.hidden && !currentUser && isRemoteSyncEnabled()) refreshRegistrationOptions();
         }, 60000);
 
         async function loadState() {
-            const saved = localStorage.getItem(STORAGE_KEY);
             gasConnectionStatus = isRemoteSyncEnabled() ? "connecting" : "local";
             setBootLoaderPhase("cache");
 
             if (!isRemoteSyncEnabled()) {
+                const saved = localStorage.getItem(STORAGE_KEY);
                 state = cloneStateSnapshot(DEFAULT_STATE);
                 if (saved) {
                     try {
@@ -4067,11 +4079,11 @@
             const storedSession = getStoredSession();
             if (!isShapePrintAccount(storedSession?.profile)) {
                 // Verify an older outside-team login before showing any cached records.
-                const bootstrapped = await bootstrapRemoteState({ skipRender: true });
-                if (bootstrapped && currentUser) scheduleHeatmapRefresh({ userId: currentUser.User_ID, silent: true });
+                await bootstrapRemoteState({ skipRender: true });
                 return { fromCache: false };
             }
             const cachedState = readRemoteStateCache(storedSession.userId);
+            const cachedJson = cachedState && JSON.stringify(cachedState.state);
             if (cachedState && hydrateRemoteStateCache(cachedState, storedSession.userId)) {
                 gasConnectionStatus = "connecting";
                 setBootLoaderPhase("cache", {
@@ -4083,6 +4095,8 @@
                 startWorkspaceHydration({
                     preferredUserId: storedSession.userId,
                     preserveCachedState: true,
+                    cachedJson,
+                    cachedRevision: remoteStateRevision,
                     showLoading: false
                 });
                 return { fromCache: true };
@@ -4098,10 +4112,7 @@
                 return { fromCache: true };
             }
 
-            const bootstrapped = await bootstrapRemoteState({ skipRender: true });
-            if (bootstrapped && currentUser) {
-                scheduleHeatmapRefresh({ userId: currentUser.User_ID, silent: true });
-            }
+            await bootstrapRemoteState({ skipRender: true });
             return { fromCache: false };
         }
 
@@ -4259,8 +4270,7 @@
                     userId: String(userId),
                     cachedAt: Date.now(),
                     stateRevision: Number(options.stateRevision || 0),
-                    state: cloneStateSnapshot(snapshot),
-                    heatmap: options.heatmap ? cloneStateSnapshot(options.heatmap) : null
+                    state: snapshot
                 }));
             } catch (error) {
                 console.warn("儲存帳號專屬快取失敗", error);
@@ -4278,7 +4288,6 @@
             if (!cached || !cached.state || !userId) return false;
 
             remoteStateRevision = Number(cached.stateRevision || 0) || 0;
-            heatmapDatasetCache = cached.heatmap ? cloneStateSnapshot(cached.heatmap) : null;
             applyStateSnapshot(cached.state, {
                 preferredUserId: userId,
                 allowFallback: false,
@@ -4292,6 +4301,7 @@
             clearFilePreviewSurfaces();
             calendarEventSaveInFlight = false;
             if (calendarEventEdit) closeCalendarEventModal(true);
+            closeAccountRemoval(true);
             shapePrintInvites = [];
             shapePrintInviteListStatus = "idle";
             shapePrintInviteListErrorMessage = "";
@@ -4346,8 +4356,6 @@
             workspaceHydrationGeneration += 1;
             workspaceHydrationInFlight = false;
             workspaceHydrationErrorMessage = "";
-            heatmapLoadGeneration += 1;
-            heatmapLoadInFlight = false;
             heatmapDatasetCache = null;
             activityLogs = [];
             activityLogStatus = "idle";
@@ -4439,6 +4447,7 @@
         }
 
         function applyStateSnapshot(nextState, options = {}) {
+            heatmapDatasetCache = null;
             const preferredUserId = options.preferredUserId || (currentUser && currentUser.User_ID) || "";
             const shouldAllowFallback = typeof options.allowFallback === "boolean"
                 ? options.allowFallback
@@ -4453,17 +4462,6 @@
             });
             if (!options.skipRender) {
                 renderAll();
-            }
-        }
-
-        function captureBackendHeatmapData(responseData, options = {}) {
-            if (responseData && responseData.heatmap) {
-                heatmapDatasetCache = responseData.heatmap;
-                return;
-            }
-
-            if (!options.keepExistingHeatmap) {
-                heatmapDatasetCache = null;
             }
         }
 
@@ -4483,7 +4481,6 @@
                     : '雲端未提供版號，請管理者確認是否已更新。';
             });
 
-            captureBackendHeatmapData(responseData, options);
             if (Number.isFinite(Number(responseData.stateRevision))) {
                 remoteStateRevision = Number(responseData.stateRevision);
             }
@@ -4503,8 +4500,7 @@
                 if (authSessionToken) {
                     persistCurrentSession();
                     writeRemoteStateCache(currentUser.User_ID, responseData.state, {
-                        stateRevision: remoteStateRevision,
-                        heatmap: responseData.heatmap || (options.keepExistingHeatmap ? heatmapDatasetCache : null)
+                        stateRevision: remoteStateRevision
                     });
                 }
             }
@@ -4564,19 +4560,27 @@
             if ((isIndependentMutation || action === "bootstrap") && hasUnconfirmedChanges && !requestOptions.discardLocalChanges) {
                 throw new Error("UNSAVED_CHANGES: 頁面還有未確認的修改，請先完成上方的儲存或重試，再進行這項操作。");
             }
-            const requestBaseState = cloneStateSnapshot(state);
+            const standalone = isPublicRegistrationRead || /^(catalog|competitionFund)[A-Z]/.test(action)
+                || ['getActivityLogs', 'listShapePrintInvites', 'getFilePreview', 'health', 'login', 'logout',
+                    'requestPasswordReset', 'previewPasswordReset', 'getShapePrintInvite', 'createShapePrintInvite',
+                    'createAndSendShapePrintInvite', 'revokeShapePrintInvite'].includes(action);
+            const requestBaseState = standalone ? null
+                : action === 'saveState' && payload?.state ? payload.state : cloneStateSnapshot(state);
             const endpoint = getGasApiUrl();
             if (!endpoint) {
                 throw new Error("尚未設定 GAS Web App 網址。");
             }
 
             const requestPayload = Object.assign({}, payload || {});
+            if (method === 'POST' && !standalone && requestPayload.includeHeatmap === undefined) {
+                requestPayload.includeHeatmap = false;
+            }
             if (!isPublicRegistrationRead && authSessionToken && !requestPayload.sessionToken) {
                 requestPayload.sessionToken = authSessionToken;
             }
             const expectedEpoch = authEpoch;
             const controller = new AbortController();
-            const timeoutMs = isPublicRegistrationRead ? 10000 : /upload|Upload|clearProjectBusinessData|catalogDownload|catalogService(?:Begin|Chunk|Download)|competitionFundPublishAnnouncement|competitionFundAnnouncementPhoto/.test(action) ? 120000 : ['postDiscussionComment', 'claimDesignServiceOrder', 'reviewDesignServiceOrder', 'catalogPurgeItem', 'catalogRetryPurgeAttachments', 'createAndSendShapePrintInvite', 'createCalendarEvent', 'updateCalendarEvent', 'configureDesignService'].includes(action) ? 90000 : 30000;
+            const timeoutMs = isPublicRegistrationRead ? 10000 : /upload|Upload|clearProjectBusinessData|catalogDownload|catalogService(?:Begin|Chunk|Download)|competitionFundPublishAnnouncement|competitionFundAnnouncementPhoto/.test(action) ? 120000 : ['postDiscussionComment', 'configureDesignService', 'claimDesignServiceOrder', 'reviewDesignServiceOrder', 'catalogPurgeItem', 'catalogRetryPurgeAttachments', 'removeUserAccount', 'createAndSendShapePrintInvite', 'createCalendarEvent', 'updateCalendarEvent'].includes(action) ? 90000 : 30000;
             let timeout;
             const operation = async function() {
             let response;
@@ -4632,7 +4636,7 @@
                     new Promise(function(resolve, reject) {
                         timeout = setTimeout(function() {
                             controller.abort();
-                            reject(new Error(action === "configureDesignService"
+                            reject(new Error(action === 'configureDesignService'
                                 ? "REQUEST_TIMEOUT: 儲存確認逾時，設定可能已完成。請保留目前選擇，再按一次「儲存設定」查核；系統會避免重複寫入。"
                                 : "REQUEST_TIMEOUT: 連線等候較久，尚未取得確認。請保留此頁並重試；不要重複建立項目。"));
                         }, timeoutMs);
@@ -4666,6 +4670,17 @@
             }
         }
 
+        async function workspaceDigest(json) {
+            if (!json || !globalThis.crypto?.subtle) return '';
+            try {
+                const bytes = new TextEncoder().encode(json);
+                const digest = await crypto.subtle.digest('SHA-256', bytes);
+                return btoa(String.fromCharCode(...new Uint8Array(digest))).replaceAll('+', '-').replaceAll('/', '_');
+            } catch {
+                return '';
+            }
+        }
+
         async function bootstrapRemoteState(options = {}) {
             const expectedEpoch = authEpoch;
             const storedSession = getStoredSession();
@@ -4677,9 +4692,19 @@
                 if (!options.preserveCachedState && !options.suppressBootLoader) {
                     setBootLoaderPhase("remote");
                 }
-                const response = await requestGas("bootstrap", {
-                    includeHeatmap: options.includeHeatmap === true
-                });
+                const payload = { includeHeatmap: options.includeHeatmap === true };
+                if (options.cachedJson && options.preserveCachedState) {
+                    const digest = await workspaceDigest(options.cachedJson);
+                    if (expectedEpoch !== authEpoch || options.workspaceHydrationId !== workspaceHydrationGeneration) return false;
+                    if (digest) Object.assign(payload, { knownDigest: digest, knownUserId: preferredUserId, knownRevision: options.cachedRevision });
+                }
+                const response = await requestGas("bootstrap", payload);
+                const data = response?.data;
+                if (payload.knownDigest && data?.unchangedDigest === payload.knownDigest && !data.state
+                    && data.currentUser?.User_ID === preferredUserId && data.stateRevision === options.cachedRevision) {
+                    // Use exactly the bytes we compared, never the mutable live screen.
+                    data.state = JSON.parse(options.cachedJson);
+                }
                 if (!response || !response.data || !response.data.state) {
                     throw new Error("GAS bootstrap response is missing state.");
                 }
@@ -4687,12 +4712,11 @@
                     && Number(options.workspaceHydrationId) !== workspaceHydrationGeneration) {
                     return false;
                 }
-                applyBackendStateResponse(response, {
+                if (!applyBackendStateResponse(response, {
                     preferredUserId: preferredUserId,
                     allowFallback: false,
-                    skipRender: options.skipRender === true,
-                    keepExistingHeatmap: options.preserveCachedState === true
-                });
+                    skipRender: options.skipRender === true
+                })) return false;
                 if (!currentUser) {
                     throw new Error("AUTH_EXPIRED: 無法確認目前登入帳號。");
                 }
@@ -4748,52 +4772,6 @@
             }
         }
 
-        function scheduleHeatmapRefresh(options = {}) {
-            const delay = Math.max(0, Number(options.delay) || 140);
-            window.setTimeout(function() {
-                refreshHeatmapDataset(options);
-            }, delay);
-        }
-
-        async function refreshHeatmapDataset(options = {}) {
-            if (heatmapLoadInFlight || !isRemoteSyncEnabled() || !authSessionToken || !currentUser) {
-                return false;
-            }
-
-            const expectedUserId = String(options.userId || currentUser.User_ID || "");
-            if (!expectedUserId) return false;
-
-            const requestId = ++heatmapLoadGeneration;
-            heatmapLoadInFlight = true;
-            try {
-                const response = await requestGas("heatmap", {});
-                const nextHeatmap = response && response.data ? response.data.heatmap : null;
-                if (!nextHeatmap
-                    || requestId !== heatmapLoadGeneration
-                    || !currentUser
-                    || String(currentUser.User_ID || "") !== expectedUserId) {
-                    return false;
-                }
-
-                heatmapDatasetCache = nextHeatmap;
-                writeRemoteStateCache(currentUser.User_ID, state, {
-                    stateRevision: remoteStateRevision,
-                    heatmap: nextHeatmap
-                });
-                renderHeatmap();
-                return true;
-            } catch (error) {
-                if (!options.silent) {
-                    console.warn("活動熱圖背景同步失敗", error);
-                }
-                return false;
-            } finally {
-                if (requestId === heatmapLoadGeneration) {
-                    heatmapLoadInFlight = false;
-                }
-            }
-        }
-
         async function startWorkspaceHydration(options = {}) {
             if (!currentUser || !authSessionToken) {
                 return false;
@@ -4816,6 +4794,8 @@
             const loaded = await bootstrapRemoteState({
                 preferredUserId: expectedUserId,
                 preserveCachedState: options.preserveCachedState === true,
+                cachedJson: options.cachedJson,
+                cachedRevision: options.cachedRevision,
                 includeHeatmap: false,
                 skipRender: true,
                 suppressBootLoader: true,
@@ -4834,7 +4814,6 @@
             if (loaded && currentUser && String(currentUser.User_ID || "") === expectedUserId) {
                 workspaceHydrationErrorMessage = "";
                 renderAll();
-                scheduleHeatmapRefresh({ userId: expectedUserId, silent: true });
                 return true;
             }
 
@@ -4910,9 +4889,9 @@
             }
             const expectedEpoch = authEpoch;
             try {
-                const response = await requestGas('bootstrap', {}, 'POST', { discardLocalChanges: true });
+                const response = await requestGas('bootstrap', { fresh: true, includeHeatmap: false }, 'POST', { discardLocalChanges: true });
                 if (expectedEpoch !== authEpoch) return;
-                applyBackendStateResponse(response, { editsAlreadyHandled: true });
+                if (!applyBackendStateResponse(response, { editsAlreadyHandled: true })) throw new Error('STALE_REQUEST');
                 setSaveFeedback('saved', '已載入雲端最新版。您可以重新操作。');
                 if (button) button.textContent = '重新載入雲端資料';
             } catch (error) {
@@ -4956,9 +4935,13 @@
                     if (before.has(item[idField]) && !current.has(item[idField])) { changed = true; return false; }
                     return true;
                 });
+                const byId = new Map();
+                result[key].forEach(function(row) {
+                    if (!byId.has(row[idField])) byId.set(row[idField], row);
+                });
                 current.forEach(function(item, id) {
                     const previous = before.get(id);
-                    let target = result[key].find(function(row) { return row[idField] === id; });
+                    let target = byId.get(id);
                     if (!previous) {
                         changed = true;
                         if (!target) result[key].push(cloneStateSnapshot(item));
@@ -5001,15 +4984,16 @@
                         if (expectedEpoch !== authEpoch) return { ok: false, stale: true };
                         if (!response || !response.data || !response.data.state) throw new Error('尚未收到雲端儲存確認。');
                         const edits = preserveEditsMadeDuringSave(snapshot, state, response.data.state);
-                        if (!applyBackendStateResponse(response, { preferredUserId: preferredUserId, skipRender: true, editsAlreadyHandled: true })) {
+                        if (!applyBackendStateResponse(response, { preferredUserId: preferredUserId, skipRender: true, skipLocalSnapshot: true, editsAlreadyHandled: true })) {
                             throw new Error('尚未收到雲端儲存確認。');
                         }
                         if (edits.changed) {
                             state = edits.state;
+                            heatmapDatasetCache = null;
                             normalizeStateSchema();
                             pendingRemoteSave = true;
                         }
-                        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (storageError) {}
+                        writeLocalStateSnapshot(state);
                         gasConnectionStatus = 'remote';
                         lastResponse = response;
                         renderAll();
@@ -5020,7 +5004,7 @@
                     if (expectedEpoch !== authEpoch) return { ok: false, stale: true };
                     const message = String(error && error.message || '');
                     pendingRemoteSave = false;
-                    if (/STATE_CONFLICT/.test(message)) {
+                    if (/STATE_CONFLICT|ACCOUNT_ROSTER_CHANGED/.test(message)) {
                         setSaveFeedback('conflict', '其他人已更新雲端，您的修改仍保留在此頁。可先下載未儲存備份，再載入雲端最新版，避免覆蓋他人的修改。');
                     } else if (error.sessionExpired) {
                         setSaveFeedback('error', '登入已失效，修改尚未確認儲存。請先保留內容，再重新登入。');
@@ -5206,7 +5190,8 @@
         }
 
         async function refreshActivityLogs(options = {}) {
-            if (!canViewActivityLogs()) return;
+            if (!canViewActivityLogs() || activityLogStatus === "loading") return;
+            const expectedEpoch = authEpoch;
 
             if (!isRemoteSyncEnabled()) {
                 activityLogStatus = "unavailable";
@@ -5230,6 +5215,7 @@
                 const response = await requestGas("getActivityLogs", {
                     limit: 160
                 });
+                if (expectedEpoch !== authEpoch) return;
                 activityLogs = ensureArray(response && response.data && response.data.logs);
                 activityLogStatus = "ready";
                 gasConnectionStatus = "remote";
@@ -5237,6 +5223,7 @@
                     showToast("操作紀錄已更新。", "success");
                 }
             } catch (error) {
+                if (expectedEpoch !== authEpoch) return;
                 activityLogStatus = /重新登入|權限/.test(String(error && error.message || "")) ? "reauth" : "error";
                 activityLogErrorMessage = error && error.message ? error.message : "操作紀錄讀取失敗，請稍後再試。";
             }
@@ -6606,7 +6593,7 @@
             }
 
             try {
-                const response = await requestGas("bootstrap", null, "GET");
+                const response = await requestGas("bootstrap", { fresh: true, includeHeatmap: false });
                 applyBackendStateResponse(response, {
                     preferredUserId: currentUser && currentUser.User_ID ? currentUser.User_ID : "",
                     allowFallback: false
@@ -11465,7 +11452,7 @@
                             // A different manager may have updated the sheet
                             // between bootstrap and this click. Reload once and
                             // retry against the newest revision automatically.
-                            const latest = await requestGas("bootstrap", null, "GET");
+                            const latest = await requestGas("bootstrap", { fresh: true, includeHeatmap: false });
                             if (!applyBackendStateResponse(latest, {
                                 preferredUserId: preferredUserId,
                                 allowFallback: false
@@ -12914,7 +12901,7 @@
                 };
                 if (data?.reviewConfirmed !== true || data.currentUser?.User_ID !== context.userId
                     || !matches(order) || !matches(snapshot) || snapshot.Reviewed_At !== order.Reviewed_At
-                    || !applyBackendStateResponse(response, { preferredUserId: context.userId, allowFallback: false, skipRender: true, keepExistingHeatmap: true })) {
+                    || !applyBackendStateResponse(response, { preferredUserId: context.userId, allowFallback: false, skipRender: true })) {
                     throw new Error('REVIEW_NOT_CONFIRMED: 雲端尚未確認審核結果。');
                 }
                 context.phase = 'success';
@@ -13858,16 +13845,16 @@
                 renderAll();
                 setTopbarRefreshFeedback("loading", "同步中…");
 
-                const response = await requestGas("bootstrap", null, "GET");
+                const response = await requestGas("bootstrap", { fresh: true, includeHeatmap: false });
                 if (!response || !response.data || !response.data.state) {
                     throw new Error("雲端回傳內容不完整。");
                 }
 
-                applyBackendStateResponse(response, {
+                if (!applyBackendStateResponse(response, {
                     preferredUserId: preferredUserId,
                     allowFallback: Boolean(preferredUserId),
                     skipRender: true
-                });
+                })) throw new Error("已略過較舊的同步結果，請再試一次。");
 
                 if (preferredUserId) {
                     finalizeAuthenticatedSession(preferredUserId, preferredWorkspace);
@@ -14929,7 +14916,7 @@
                 const message = String(error && error.message || "");
                 if (/STATE_CONFLICT/.test(message)) {
                     try {
-                        const latest = await requestGas("bootstrap", { includeHeatmap: false });
+                        const latest = await requestGas("bootstrap", { fresh: true, includeHeatmap: false });
                         applyBackendStateResponse(latest, {
                             preferredUserId: preferredUserId,
                             allowFallback: false
@@ -16092,15 +16079,82 @@
         }
 
         function deleteUser(userId) {
-            if (currentUser && currentUser.User_ID === userId) {
-                showToast("系統安全保護：不允許刪除您目前正在使用的帳號！", "warning");
+            if (getEffectiveRoleContext().effectiveRole !== 'SuperAdmin' || pendingAccountRemoval) return;
+            if (currentUser?.User_ID === userId) return;
+            const targetUser = state.Users.find(function(u) { return u.User_ID === userId; });
+            if (!targetUser) return;
+            pendingAccountRemoval = { userId, epoch: authEpoch, busy: false };
+            document.getElementById('account-remove-identity').textContent = [targetUser.Name, targetUser.Email].filter(Boolean).join(' · ');
+            setAccountRemovalFeedback('');
+            document.getElementById('account-remove-dialog').showModal();
+        }
+
+        function setAccountRemovalFeedback(message, retry = false) {
+            const busy = Boolean(pendingAccountRemoval?.busy);
+            const button = document.getElementById('account-remove-confirm');
+            button.disabled = busy;
+            button.textContent = busy ? '移除中…' : retry ? '重試確認' : '確認移除';
+            button.setAttribute('aria-busy', String(busy));
+            document.getElementById('account-remove-cancel').disabled = busy;
+            document.getElementById('account-remove-feedback').textContent = message;
+        }
+
+        function closeAccountRemoval(force = false) {
+            if (pendingAccountRemoval?.busy && !force) return;
+            pendingAccountRemoval = null;
+            document.getElementById('account-remove-dialog')?.close();
+        }
+
+        async function confirmAccountRemoval() {
+            const context = pendingAccountRemoval;
+            if (!context || context.busy || context.epoch !== authEpoch) return;
+            if (getEffectiveRoleContext().effectiveRole !== 'SuperAdmin') {
+                setAccountRemovalFeedback('目前帳號沒有移除帳號的權限。');
                 return;
             }
-            const targetUser = state.Users.find(function(u) { return u.User_ID === userId; });
-            const targetName = targetUser ? targetUser.Name : "使用者";
-            state.Users = state.Users.filter(function(u) { return u.User_ID !== userId; });
-            showToast("已成功將 " + targetName + " 的帳號從系統中移除", "info");
-            saveState();
+            if (!isRemoteSyncEnabled() || !authSessionToken) {
+                setAccountRemovalFeedback('請連線並登入雲端後再移除。名冊未變更。');
+                return;
+            }
+            if (remoteMutationInFlight) {
+                setAccountRemovalFeedback('另一項操作尚未完成，請稍候再試。');
+                return;
+            }
+
+            context.busy = true;
+            remoteMutationInFlight = true;
+            setAccountRemovalFeedback('正在確認雲端是否已移除此帳號…');
+            try {
+                const response = await requestGas('removeUserAccount', { userId: context.userId });
+                if (pendingAccountRemoval !== context || context.epoch !== authEpoch) return;
+                const result = response?.data;
+                if (result?.removedUserId !== context.userId || !Array.isArray(result.state?.Users)
+                    || result.state.Users.some(user => user.User_ID === context.userId)
+                    || !applyBackendStateResponse(response, { allowFallback: false, skipRender: true })) {
+                    throw new Error('雲端尚未確認移除，請重試確認。');
+                }
+                closeAccountRemoval(true);
+                renderAll();
+                document.getElementById('account-roster-title')?.focus({ preventScroll: true });
+                showToast('已從雲端移除帳號。', 'success');
+            } catch (error) {
+                if (pendingAccountRemoval !== context || context.epoch !== authEpoch) return;
+                if (error.sessionExpired) {
+                    closeAccountRemoval(true);
+                    document.getElementById('session-expired-login').focus({ preventScroll: true });
+                    return;
+                }
+                context.busy = false;
+                const message = String(error.message || '');
+                setAccountRemovalFeedback(
+                    /^UNSAVED_CHANGES:/.test(message) ? '頁面有其他修改尚未儲存。請取消、先完成儲存，再移除帳號。'
+                        : /^FORBIDDEN:/.test(message) ? '目前帳號沒有移除帳號的權限。'
+                        : '尚未能確認雲端移除結果。名冊維持原樣，請重試確認。',
+                    !/^(UNSAVED_CHANGES|FORBIDDEN):/.test(message)
+                );
+            } finally {
+                if (context.epoch === authEpoch) remoteMutationInFlight = false;
+            }
         }
 
         function switchTab(tabId) {
@@ -16125,8 +16179,8 @@
             if (tabId === "activity") {
                 refreshActivityLogs({ silent: true });
             }
-            if (tabId === "catalog") refreshCatalogWorkspace();
-            if (tabId === "competition-fund") refreshCompetitionFund();
+            if (tabId === "catalog") refreshCatalogWorkspace({ automatic: true });
+            if (tabId === "competition-fund") refreshCompetitionFund(undefined, undefined, false, { automatic: true });
         }
 
         function calendarPad(value) {
@@ -16723,7 +16777,7 @@
                 if (!result?.calendarEvent?.Event_ID || (isEditing && result.calendarEvent.Event_ID !== eventId)
                     || !Array.isArray(result.state?.Calendar_Events)
                     || !result.state.Calendar_Events.some(event => event.Event_ID === result.calendarEvent.Event_ID)
-                    || !applyBackendStateResponse(response, { preferredUserId: currentUser?.User_ID || "", allowFallback: false, skipRender: true, keepExistingHeatmap: true })) {
+                    || !applyBackendStateResponse(response, { preferredUserId: currentUser?.User_ID || "", allowFallback: false, skipRender: true })) {
                     throw new Error("雲端尚未確認這次儲存，請保留輸入並重試確認。");
                 }
                 const savedDate = calendarDateFromText(payload.startsAt);
@@ -16939,16 +16993,15 @@
         }
 
         function getHeatmapDataset() {
-            if (heatmapDatasetCache) {
-                return heatmapDatasetCache;
+            if (isRemoteSyncEnabled() && (!currentUser || workspaceHydrationInFlight || workspaceHydrationErrorMessage)) return null;
+            const range = getHeatmapDateRange();
+            if (heatmapDatasetCache?.range?.startDate !== range.startKey) {
+                heatmapDatasetCache = buildHeatmapDatasetFromState(state, range);
             }
-
-            // Local preview mode does not have a background API to calculate
-            // the matrix, so retain the browser-only fallback there.
-            return isRemoteSyncEnabled() ? null : buildHeatmapDatasetFromState(state);
+            return heatmapDatasetCache;
         }
 
-        function buildHeatmapDatasetFromState(sourceState) {
+        function buildHeatmapDatasetFromState(sourceState, range = getHeatmapDateRange()) {
             const buckets = {};
             const hourlyBuckets = {};
             const summary = {
@@ -16985,25 +17038,23 @@
 
             function registerHeatmapActivity(value, bucketField) {
                 const parts = getHeatmapDateTimeParts(value);
-                if (!parts.dateKey) return;
+                if (!parts.dateKey || parts.dateKey < range.startKey || parts.dateKey > range.endKey) return;
 
+                summary[bucketField] += 1;
                 ensureBucket(parts.dateKey)[bucketField] += 1;
                 ensureHourlyBucket(parts.dateKey, parts.hour == null ? 12 : parts.hour)[bucketField] += 1;
             }
 
             ensureArray(sourceState && sourceState.Files).forEach(function(file) {
                 registerHeatmapActivity(file && file.Upload_Time, "files");
-                summary.files += 1;
             });
 
             ensureArray(sourceState && sourceState.Purchase_Items).forEach(function(item) {
                 registerHeatmapActivity(item && item.Created_At, "purchases");
-                summary.purchases += 1;
             });
 
             ensureArray(sourceState && sourceState.Assignment_Submissions).forEach(function(submission) {
                 registerHeatmapActivity(submission && (submission.Submitted_At || submission.Updated_At), "assignments");
-                summary.assignments += 1;
             });
 
             const timeline = Object.keys(buckets).sort().map(function(dateKey) {
@@ -17036,7 +17087,7 @@
             summary.total = summary.files + summary.purchases + summary.assignments;
 
             return {
-                range: null,
+                range: { startDate: range.startKey, endDate: range.endKey, academicYearLabel: range.academicYearLabel },
                 timeline: timeline,
                 hourlyBuckets: hourlyBuckets,
                 summary: summary
@@ -17715,7 +17766,7 @@
                 if (data?.claimConfirmed !== true || order?.Service_Order_ID !== id || order.Responsible_User_ID !== userId
                     || !accepted.includes(order.Status) || !order.Claimed_At || data.currentUser?.User_ID !== userId
                     || snapshot?.Responsible_User_ID !== userId || snapshot.Status !== order.Status || snapshot.Claimed_At !== order.Claimed_At
-                    || !applyBackendStateResponse(response, { preferredUserId: userId, allowFallback: false, skipRender: true, keepExistingHeatmap: true })) {
+                    || !applyBackendStateResponse(response, { preferredUserId: userId, allowFallback: false, skipRender: true })) {
                     throw new Error('CLAIM_NOT_CONFIRMED: 雲端尚未確認負責人，請重試確認接案結果。');
                 }
                 entry.phase = 'success';
@@ -17742,7 +17793,7 @@
                     try {
                         const fresh = await requestGas('bootstrap', { fresh: true, includeHeatmap: false });
                         if (expectedEpoch !== authEpoch) return;
-                        if (!applyBackendStateResponse(fresh, { preferredUserId: userId, allowFallback: false, skipRender: true, keepExistingHeatmap: true })) {
+                        if (!applyBackendStateResponse(fresh, { preferredUserId: userId, allowFallback: false, skipRender: true })) {
                             throw new Error('refresh not applied');
                         }
                         entry.message += ' 已更新案件清單。';
@@ -18448,10 +18499,23 @@
             return board;
         }
 
-        async function refreshCompetitionFund(month, focusId, keepFeedback = false) {
+        function recentlyLoadedBoard(view) {
+            return view.board && !view.error && view.loadedRevision === remoteStateRevision
+                && view.loadedEpoch === authEpoch && performance.now() - view.loadedAt < 3000;
+        }
+
+        function rememberBoardLoad(view, revision) {
+            view.loadedAt = performance.now();
+            view.loadedRevision = revision;
+            view.loadedEpoch = authEpoch;
+        }
+
+        async function refreshCompetitionFund(month, focusId, keepFeedback = false, options = {}) {
             if (!isShapePrintAccount(currentUser)) return;
             const view = competitionFundForUser();
             if (view.loading || view.busy || view.draft || view.payment || view.announcementDraft) return;
+            if (options.automatic && !month && recentlyLoadedBoard(view)) return;
+            const revision = remoteStateRevision;
             view.loading = true;
             if (!keepFeedback) view.error = view.message = '';
             drawCompetitionFund();
@@ -18461,6 +18525,7 @@
                     const board = competitionFundReadBoard(result);
                     if (view.photo && board.announcement?.id !== view.photo.id) releaseCompetitionFundPhoto();
                     view.board = board;
+                    rememberBoardLoad(view, revision);
                 }
             } catch (error) {
                 if (view === competitionFund && !error.sessionExpired) view.error = competitionFundError(error);
@@ -18829,10 +18894,12 @@
             return message.replace(/^[A-Z_]+:\s*/, '') || '暫時無法完成操作，請稍後再試。';
         }
 
-        async function refreshCatalogWorkspace() {
+        async function refreshCatalogWorkspace(options = {}) {
             if (!isShapePrintAccount(currentUser) || !canManageAssignmentBoard(getEffectiveRoleContext().effectiveRole)) return;
             const view = catalogWorkspaceForUser();
             if (view.loading || view.busy) return;
+            if (options.automatic && recentlyLoadedBoard(view)) return;
+            const revision = remoteStateRevision;
             view.loading = true;
             view.error = '';
             drawCatalogWorkspace();
@@ -18843,6 +18910,7 @@
                 if (!Array.isArray(board?.rows) || typeof board.manager !== 'boolean') throw new Error('未取得完整的收件清單。');
                 captureWorkspaceAccessPolicy(board);
                 view.board = board;
+                rememberBoardLoad(view, revision);
                 if (view.itemId && !board.rows.some(row => row.item.id === view.itemId)) view.itemId = '';
                 if ((!board.manager && view.section !== 'service') || (view.section === 'service' && !board.service)) view.section = 'cases';
             } catch (error) {
@@ -20497,7 +20565,7 @@
                     </div>
 
                     <div class="bg-white border border-[#E8E8ED] rounded-3xl p-6 shadow-sm">
-                        <h3 class="font-bold text-base text-[#1D1D1F]">${workspaceAccessPolicy.workspaceInternalOnly ? '形印組帳號名冊' : isSuperAdmin ? '系統所有已註冊帳號名冊' : '本小組成員名單'}</h3>
+                        <h3 id="account-roster-title" tabindex="-1" class="font-bold text-base text-[#1D1D1F]">${workspaceAccessPolicy.workspaceInternalOnly ? '形印組帳號名冊' : isSuperAdmin ? '系統所有已註冊帳號名冊' : '本小組成員名單'}</h3>
                         <p class="text-xs text-[#86868B] mt-1">${workspaceAccessPolicy.workspaceInternalOnly ? '要管理畢製小組與指導老師，請前往「專刊收件」的「小組名冊」。' : '以下為已綁定之帳號清單。'}</p>
                         
                         <div class="overflow-x-auto mt-4">
@@ -20559,9 +20627,9 @@
                                                 <td class="py-3.5 px-4 text-center align-middle">${statusBadge}</td>
                                                 ${isSuperAdmin ? `
                                                     <td class="py-3.5 px-4 text-right align-middle">
-                                                        <button onclick="deleteUser('${escapeInlineJsString(u.User_ID)}')" class="text-xs text-[#FF3B30] font-bold hover:bg-[#FF3B30] hover:bg-opacity-[0.08] px-3 py-1.5 rounded-lg transition-all inline-flex items-center gap-1 justify-end ml-auto">
+                                                        ${u.User_ID === currentUser.User_ID ? '<span class="text-xs text-[#6E6E73]">目前登入</span>' : `<button type="button" onclick="deleteUser('${escapeInlineJsString(u.User_ID)}')" class="text-xs text-[#FF3B30] font-bold hover:bg-[#FF3B30] hover:bg-opacity-[0.08] px-3 py-1.5 rounded-lg transition-all inline-flex items-center gap-1 justify-end ml-auto">
                                                             <i data-lucide="user-minus" class="w-3.5 h-3.5"></i> 移除帳號
-                                                        </button>
+                                                        </button>`}
                                                     </td>
                                                 ` : ''}
                                             </tr>

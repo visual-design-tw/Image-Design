@@ -1,5 +1,15 @@
 # Stability Regression Tests
 
+## GAS Performance
+
+`node --test tests/gas-performance.test.cjs` uses a synthetic workbook, local cache,
+and mocked Sheets responses. Set `GAS_BASELINE` to an earlier trusted copy of
+`gas/Code.gs` to measure both versions against the same input. The output counts
+range reads, batch reads, property calls, JSON data bytes on a repeat visit,
+and rows sent for an edit to a 1,000-record sheet. These are not network timings.
+The browser checks in `tests/stability.test.cjs` cover conditional reloads, activity
+totals, rapid tab switches, and explicit refreshes.
+
 ## Workspace CSS
 
 `workspace.css` is a prebuilt stylesheet for `index.html`. After changing
@@ -13,6 +23,13 @@ on GitHub Pages, and the catalog and upload pages have separate styles.
 `node --test tests/workspace-css.test.cjs` checks the relative stylesheet URL
 under the GitHub Pages subdirectory and validates login and workbench styles
 without any external network requests.
+
+## Account Removal
+
+`node --test tests/account-removal.test.cjs` checks the account roster confirmation,
+permission and self-removal guards, removal of sessions and password reset tokens
+with the account, and safe confirmation after a lost response. The workbook and
+accounts are synthetic; the tests do not remove production accounts.
 
 ## Calendar Event Save
 

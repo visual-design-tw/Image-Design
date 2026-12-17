@@ -19,7 +19,7 @@ var MAX_RESUMABLE_UPLOAD_SIZE_BYTES = 2 * 1024 * 1024 * 1024;
 var RESUMABLE_UPLOAD_CHUNK_SIZE_BYTES = 8 * 1024 * 1024;
 var RESUMABLE_UPLOAD_SESSION_TTL_SECONDS = 6 * 60 * 60;
 var RESUMABLE_UPLOAD_CACHE_PREFIX = 'ShapePrintResumableUpload:';
-var STATE_CACHE_PREFIX = 'ShapePrintState:v1:';
+var STATE_CACHE_PREFIX = 'ShapePrintState:v2:';
 var STATE_CACHE_TTL_SECONDS = 60;
 var STATE_CACHE_MAX_BYTES = 90 * 1024;
 var ASSIGNMENT_REMINDER_TRIGGER_HANDLER = 'runScheduledAssignmentReminders_';
@@ -39,7 +39,10 @@ var AUTH_SESSION_MAX_PER_USER = 5;
 var AUTH_LOGIN_MAX_ATTEMPTS = 5;
 var AUTH_LOGIN_LOCKOUT_SECONDS = 10 * 60;
 var MIN_PASSWORD_LENGTH = 8;
-var APP_RELEASE = '2026.11.26-design-service-settings-timeout.1';
+var APP_RELEASE = '2026.12.18-workspace-sync.1';
+var executionConfig_;
+var lockedWorkspace_;
+var clientBuildsHeatmap_ = false;
 var PROJECT_DISPLAY_NAME = '116級 畢業製作';
 var PROJECT_FALLBACK_STAGE_ID = 'S116';
 var PROJECT_DEFAULT_BUDGET = 200000;
@@ -452,6 +455,8 @@ var TABLE_SCHEMAS = {
 };
 
 function doGet(e) {
+  executionConfig_ = null;
+  clientBuildsHeatmap_ = false;
   try {
     var action = getAction_(e, {});
 
@@ -500,9 +505,11 @@ function doGet(e) {
 }
 
 function doPost(e) {
+  executionConfig_ = null;
   var action;
   try {
     var payload = parsePayload_(e);
+    clientBuildsHeatmap_ = payload.includeHeatmap === false;
     action = getAction_(e, payload);
     var result;
 
@@ -662,6 +669,13 @@ function doPost(e) {
     if (action === 'saveState') {
       result = withLock_(function() {
         return handleSaveState_(payload);
+      });
+      return jsonResponse_(true, result);
+    }
+
+    if (action === 'removeUserAccount') {
+      result = withLock_(function() {
+        return handleRemoveUserAccount_(payload);
       });
       return jsonResponse_(true, result);
     }
@@ -980,8 +994,7 @@ function buildLargeUploadPageModel_(params) {
     if (!serviceOrder) {
       throw new Error('找不到指定的形印代做案件。');
     }
-    if (String(currentUser.Role || '') !== 'SuperAdmin'
-      && String(serviceOrder.Responsible_User_ID || '') !== String(currentUser.User_ID || '')) {
+    if (!canUploadDesignServiceOrder_(state, serviceOrder, currentUser)) {
       throw new Error('FORBIDDEN: 只有案件負責人可以使用穩定上傳。');
     }
     if (['製作中', '退回修正'].indexOf(String(serviceOrder.Status || '')) === -1) {
@@ -1230,23 +1243,13 @@ function startResumableLargeUploadInternal_(payload) {
   };
 }
 
-function loadResumableUploadAuthState_() {
-  // Validate the live account without loading or initializing every application table.
-  try {
-    var sheet = SpreadsheetApp.openById(getConfig_().spreadsheetId).getSheetByName('Users');
-    if (!sheet) throw new Error('Missing account table');
-    var values = sheet.getRange(1, 1, Math.max(1, sheet.getLastRow()), TABLE_SCHEMAS.Users.headers.length).getValues();
-    if (!Array.isArray(values) || !Array.isArray(values[0])
-        || ['User_ID', 'Status', 'Role'].some(function(key) {
-          return values[0].map(function(value) { return String(value || '').trim(); }).indexOf(key) === -1;
-        })) {
-      throw new Error('Invalid account table');
-    }
-    return { Users: tableValuesToRecords_('Users', values) };
-  } catch (error) {
-    throw new Error('UPLOAD_AUTH_UNAVAILABLE: 暫時無法確認上傳帳號，請保留此頁並重試。');
-  }
+function loadLiveAccounts_(withSession, withMeta) {
+  var names = ['Users'];
+  if (withSession) names.push('Auth_Sessions');
+  if (withMeta) names.push('Meta');
+  return readFreshWorkspaceTables_(getConfig_(), names);
 }
+
 
 function uploadResumableLargeUploadChunk(payload) {
   payload = payload && typeof payload === 'object' ? payload : {};
@@ -1256,7 +1259,10 @@ function uploadResumableLargeUploadChunk(payload) {
     throw new Error('大檔上傳工作階段已過期，請重新開始上傳。');
   }
   verifyResumableUploadSession_(session, payload);
-  var actor = requireSessionUser_(loadResumableUploadAuthState_(), payload);
+  var auth;
+  try { auth = loadLiveAccounts_(true); }
+  catch (error) { throw new Error('UPLOAD_AUTH_UNAVAILABLE: 暫時無法確認上傳帳號，請保留此頁並重試。'); }
+  var actor = requireSessionUser_(auth, payload, null, auth.Auth_Sessions);
   if (String(actor.User_ID || '') !== String(session.userId || '')) {
     throw new Error('FORBIDDEN: 無法確認其他使用者的上傳。');
   }
@@ -1530,8 +1536,7 @@ function buildResumableUploadPreparation_(payload) {
   if (!serviceOrder) {
     throw new Error('找不到指定的形印代做案件。');
   }
-  if (String(currentUser.Role || '') !== 'SuperAdmin'
-    && String(serviceOrder.Responsible_User_ID || '') !== String(currentUser.User_ID || '')) {
+  if (!canUploadDesignServiceOrder_(state, serviceOrder, currentUser)) {
     throw new Error('FORBIDDEN: 只有案件負責人可以使用分段上傳。');
   }
   if (['製作中', '退回修正'].indexOf(String(serviceOrder.Status || '')) === -1) {
@@ -1706,6 +1711,7 @@ function saveScriptConfig_(spreadsheetId, driveRootFolderId, options) {
   };
 
   props.setProperties(nextProps, false);
+  executionConfig_ = null;
 
   return buildHealthPayload_();
 }
@@ -1720,6 +1726,7 @@ function configureImageDesignDefaults_() {
 }
 
 function primeImageDesignProperties_() {
+  executionConfig_ = null;
   var props = PropertiesService.getScriptProperties();
   props.setProperties({
     SPREADSHEET_ID: '1OSkWSzpcgJqGaGIjC-CzeApZoeyBHMpfen29whTvGKY',
@@ -1869,7 +1876,6 @@ function runScheduledAssignmentReminders_() {
     if (result.changed) {
       persistState_(state, { preserveRecycleBinState: false });
     } else {
-      setupSheets_();
       var config = getConfig_();
       var spreadsheet = SpreadsheetApp.openById(config.spreadsheetId);
       writeMetaSheet_(spreadsheet, state.Meta || {});
@@ -1992,16 +1998,18 @@ function buildHealthPayload_() {
 }
 
 function getConfig_() {
-  var props = PropertiesService.getScriptProperties();
-  var spreadsheetId = props.getProperty('SPREADSHEET_ID') || APP_DEFAULTS.spreadsheetId;
-  var driveRootFolderId = props.getProperty('DRIVE_ROOT_FOLDER_ID') || APP_DEFAULTS.driveRootFolderId;
-  var timeZone = props.getProperty('APP_TIME_ZONE') || APP_DEFAULTS.timeZone;
-  var frontendBaseUrl = String(props.getProperty('FRONTEND_BASE_URL') || APP_DEFAULTS.frontendBaseUrl || '').trim();
-  var mailSenderName = String(props.getProperty('MAIL_SENDER_NAME') || APP_DEFAULTS.mailSenderName || '').trim();
-  var mailReplyTo = String(props.getProperty('MAIL_REPLY_TO') || APP_DEFAULTS.mailReplyTo || '').trim();
-  var mailFromAlias = String(props.getProperty('MAIL_FROM_ALIAS') || APP_DEFAULTS.mailFromAlias || '').trim();
+  // Execution-local only. Access policy, invite secrets and cleanup queues stay live.
+  if (executionConfig_) return executionConfig_;
+  var props = PropertiesService.getScriptProperties().getProperties();
+  var spreadsheetId = props.SPREADSHEET_ID || APP_DEFAULTS.spreadsheetId;
+  var driveRootFolderId = props.DRIVE_ROOT_FOLDER_ID || APP_DEFAULTS.driveRootFolderId;
+  var timeZone = props.APP_TIME_ZONE || APP_DEFAULTS.timeZone;
+  var frontendBaseUrl = String(props.FRONTEND_BASE_URL || APP_DEFAULTS.frontendBaseUrl || '').trim();
+  var mailSenderName = String(props.MAIL_SENDER_NAME || APP_DEFAULTS.mailSenderName || '').trim();
+  var mailReplyTo = String(props.MAIL_REPLY_TO || APP_DEFAULTS.mailReplyTo || '').trim();
+  var mailFromAlias = String(props.MAIL_FROM_ALIAS || APP_DEFAULTS.mailFromAlias || '').trim();
   var passwordResetExpiryMinutes = Number(
-    props.getProperty('PASSWORD_RESET_EXPIRY_MINUTES') || APP_DEFAULTS.passwordResetExpiryMinutes
+    props.PASSWORD_RESET_EXPIRY_MINUTES || APP_DEFAULTS.passwordResetExpiryMinutes
   );
 
   if (!spreadsheetId || spreadsheetId === APP_DEFAULTS.spreadsheetId) {
@@ -2016,7 +2024,7 @@ function getConfig_() {
     passwordResetExpiryMinutes = APP_DEFAULTS.passwordResetExpiryMinutes;
   }
 
-  return {
+  executionConfig_ = {
     spreadsheetId: spreadsheetId,
     driveRootFolderId: driveRootFolderId,
     timeZone: timeZone,
@@ -2026,6 +2034,7 @@ function getConfig_() {
     mailFromAlias: mailFromAlias,
     passwordResetExpiryMinutes: passwordResetExpiryMinutes
   };
+  return executionConfig_;
 }
 
 function setupSheets_() {
@@ -2044,31 +2053,58 @@ function getStateCacheKey_() {
   return STATE_CACHE_PREFIX + String(getConfig_().spreadsheetId || '').trim();
 }
 
-function getCachedState_() {
-  var cache = CacheService.getScriptCache();
-  var cacheKey = getStateCacheKey_();
-  var raw = cache.get(cacheKey);
-  if (!raw) return null;
+var WORKSPACE_TABLES = ['Config_Stages', 'Users', 'Teams', 'Purchase_Items', 'Assignments',
+  'Assignment_Resources', 'Assignment_Submissions', 'Files', 'Notifications',
+  'Discussion_Comments', 'Design_Service_Settings', 'Design_Service_Orders',
+  'Calendar_Events', 'Work_Items', 'Recycle_Bin', 'Meta'];
 
+function getCachedState_(options) {
+  var cached;
   try {
-    return normalizeState_(JSON.parse(raw));
+    var raw = CacheService.getScriptCache().get(getStateCacheKey_());
+    if (!raw) return null;
+    var json = raw.indexOf('gz:') === 0
+      ? Utilities.ungzip(Utilities.newBlob(Utilities.base64Decode(raw.slice(3)), 'application/gzip')).getDataAsString()
+      : raw;
+    cached = JSON.parse(json);
+    if (!cached || !cached.tables || !Number.isSafeInteger(cached.revision) || cached.revision < 1
+        || !WORKSPACE_TABLES.every(function(name) {
+          return name === 'Users' || name === 'Meta' || Array.isArray(cached.tables[name]);
+        })) return null;
   } catch (error) {
-    cache.remove(cacheKey);
     return null;
   }
+
+  // Never use a cached role, session or revision. A concurrent write can finish
+  // while an older reader is populating the cache, so invalidation alone is insufficient.
+  var live = readFreshWorkspaceTables_(getConfig_(), options && options.withSession
+    ? ['Users', 'Meta', 'Auth_Sessions'] : ['Users', 'Meta']);
+  if (getStateRevision_(live) !== cached.revision) return null;
+  if (options && options.withSession) options.sessions = live.Auth_Sessions;
+  // Preserve the same serialization order as a cold read for conditional responses.
+  var state = {};
+  WORKSPACE_TABLES.forEach(function(name) {
+    state[name] = name === 'Users' || name === 'Meta' ? live[name] : cached.tables[name];
+  });
+  return normalizeState_(state);
 }
 
 function cacheState_(state) {
   try {
-    var serialized = JSON.stringify(state || {});
-    var byteSize = Utilities.newBlob(serialized).getBytes().length;
-    var cache = CacheService.getScriptCache();
-    var cacheKey = getStateCacheKey_();
-    if (byteSize > STATE_CACHE_MAX_BYTES) {
-      cache.remove(cacheKey);
-      return false;
+    if (!Number.isSafeInteger(state.Meta.State_Revision) || state.Meta.State_Revision < 1) return false;
+    var tables = {};
+    WORKSPACE_TABLES.forEach(function(name) {
+      if (name !== 'Users' && name !== 'Meta') tables[name] = state[name];
+    });
+    var serialized = JSON.stringify({ revision: getStateRevision_(state), tables: tables });
+    if (serialized.length > STATE_CACHE_MAX_BYTES / 3) {
+      var blob = Utilities.newBlob(serialized);
+      if (blob.getBytes().length > STATE_CACHE_MAX_BYTES) {
+        serialized = 'gz:' + Utilities.base64Encode(Utilities.gzip(blob).getBytes());
+        if (serialized.length > STATE_CACHE_MAX_BYTES) return false;
+      }
     }
-    cache.put(cacheKey, serialized, STATE_CACHE_TTL_SECONDS);
+    CacheService.getScriptCache().put(getStateCacheKey_(), serialized, STATE_CACHE_TTL_SECONDS);
     return true;
   } catch (error) {
     return false;
@@ -2076,55 +2112,35 @@ function cacheState_(state) {
 }
 
 function loadState_(options) {
-  var cachedState = options && options.fresh === true ? null : getCachedState_();
-  if (cachedState) {
-    return cachedState;
+  options = options || {};
+  if (!options.fresh) {
+    if (lockedWorkspace_) {
+      if (lockedWorkspace_.snapshot && !options.withSession) return JSON.parse(lockedWorkspace_.snapshot);
+    } else {
+      var cachedState = getCachedState_(options);
+      if (cachedState) return cachedState;
+    }
   }
 
-  setupSheets_();
-
-  var config = getConfig_();
-  var spreadsheet = SpreadsheetApp.openById(config.spreadsheetId);
-  var state = options && options.fresh === true ? readFreshStateTables_(config) : {
-    Config_Stages: readTable_(spreadsheet, 'Config_Stages'),
-    Users: readTable_(spreadsheet, 'Users'),
-    Teams: readTable_(spreadsheet, 'Teams'),
-    Purchase_Items: readTable_(spreadsheet, 'Purchase_Items'),
-    Assignments: readTable_(spreadsheet, 'Assignments'),
-    Assignment_Resources: readTable_(spreadsheet, 'Assignment_Resources'),
-    Assignment_Submissions: readTable_(spreadsheet, 'Assignment_Submissions'),
-    Files: readTable_(spreadsheet, 'Files'),
-    Notifications: readTable_(spreadsheet, 'Notifications'),
-    Discussion_Comments: readTable_(spreadsheet, 'Discussion_Comments'),
-    Design_Service_Settings: readTable_(spreadsheet, 'Design_Service_Settings'),
-    Design_Service_Orders: readTable_(spreadsheet, 'Design_Service_Orders'),
-    Calendar_Events: readTable_(spreadsheet, 'Calendar_Events'),
-    Work_Items: readTable_(spreadsheet, 'Work_Items'),
-    Recycle_Bin: readTable_(spreadsheet, 'Recycle_Bin'),
-    Meta: readMetaSheet_(spreadsheet)
-  };
-
-  var rawNotificationFingerprints = ensureArray_(state.Notifications).map(function(notification) {
-    return buildNotificationNormalizationFingerprint_(notification);
-  });
+  var state = readFreshStateTables_(getConfig_(), options);
   state = normalizeState_(state);
-  var didNormalizeNotifications = rawNotificationFingerprints.length !== ensureArray_(state.Notifications).length
-    || ensureArray_(state.Notifications).some(function(notification, index) {
-      return rawNotificationFingerprints[index] !== buildNotificationNormalizationFingerprint_(notification);
-    });
-  var didBackfillPurchaseDates = backfillPurchaseItemDates_(state);
-  // Read normalization is persisted only by a later locked write.
-
-  cacheState_(state);
+  backfillPurchaseItemDates_(state);
+  if (lockedWorkspace_) lockedWorkspace_.snapshot = JSON.stringify(state);
+  else cacheState_(state);
   return state;
 }
 
-function readFreshStateTables_(config) {
-  var names = ['Config_Stages', 'Users', 'Teams', 'Purchase_Items', 'Assignments',
-    'Assignment_Resources', 'Assignment_Submissions', 'Files', 'Notifications',
-    'Discussion_Comments', 'Design_Service_Settings', 'Design_Service_Orders',
-    'Calendar_Events', 'Work_Items', 'Recycle_Bin', 'Meta'];
-  return readFreshWorkspaceTables_(config, names);
+function readFreshStateTables_(config, options) {
+  // A mutation normally authenticates immediately after the first locked read.
+  // Save the raw session rows only in this lock; they never enter the workspace.
+  var withSession = (options && options.withSession) || (lockedWorkspace_ && !lockedWorkspace_.rows.Auth_Sessions);
+  var names = withSession ? WORKSPACE_TABLES.concat('Auth_Sessions') : WORKSPACE_TABLES;
+  var state = readFreshWorkspaceTables_(config, names);
+  if (withSession) {
+    if (options && options.withSession) options.sessions = state.Auth_Sessions;
+    delete state.Auth_Sessions;
+  }
+  return state;
 }
 
 function readFreshWorkspaceTables_(config, names) {
@@ -2148,25 +2164,28 @@ function readFreshWorkspaceTables_(config, names) {
       headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true
     });
   if (response.getResponseCode() !== 200) {
-    throw new Error('SYNC_NOT_CONFIRMED: 尚未取得最新雲端資料，這次沒有再次刪除。請稍後重試。');
+    var failure = new Error('SYNC_NOT_CONFIRMED: 尚未取得最新雲端資料，請稍後重試。');
+    failure.rangeUnavailable = response.getResponseCode() === 400;
+    throw failure;
   }
   var result = JSON.parse(response.getContentText());
-  if (!Array.isArray(result.valueRanges) || result.valueRanges.length !== names.length) {
-    throw new Error('SYNC_NOT_CONFIRMED: 雲端資料不完整，這次沒有再次刪除。請稍後重試。');
+  if (!result || !Array.isArray(result.valueRanges) || result.valueRanges.length !== names.length) {
+    throw new Error('SYNC_NOT_CONFIRMED: 雲端資料不完整，請稍後重試。');
   }
   var state = {};
   names.forEach(function(name, index) {
-    var values = result.valueRanges[index].values;
+    var values = result.valueRanges[index] && result.valueRanges[index].values;
     var headers = values && values[0];
     var schema = TABLE_SCHEMAS[name];
-    if (!Array.isArray(headers) || schema.headers.some(function(header, i) {
+    if (!Array.isArray(values) || !Array.isArray(headers) || schema.headers.some(function(header, i) {
       if (headers[i] === header) return false;
       return !(schema.optionalColumns && i >= schema.headers.length - schema.optionalColumns
         && !headers[i] && values.slice(1).every(function(row) { return row[i] == null || row[i] === ''; }));
     })) {
-      throw new Error('SYNC_NOT_CONFIRMED: 雲端資料欄位需要確認，這次沒有再次刪除。請聯絡管理者。');
+      throw new Error('SYNC_NOT_CONFIRMED: 雲端資料欄位需要確認，請聯絡管理者。');
     }
     var records = tableValuesToRecords_(name, values);
+    if (lockedWorkspace_) lockedWorkspace_.rows[name] = values;
     if (name === 'Meta') {
       state.Meta = {};
       records.forEach(function(row) { if (row.Key) state.Meta[row.Key] = row.Value; });
@@ -2182,7 +2201,6 @@ function getStateRevision_(state) {
 
 function persistState_(inputState, options) {
   options = options || {};
-  setupSheets_();
 
   var state = normalizeState_(cloneObject_(inputState));
   var existingState = options.existingState || loadState_();
@@ -2218,10 +2236,9 @@ function persistState_(inputState, options) {
 }
 
 function loadActivityLogs_() {
-  setupSheets_();
   var config = getConfig_();
   var spreadsheet = SpreadsheetApp.openById(config.spreadsheetId);
-  return readTable_(spreadsheet, 'Activity_Logs').sort(function(a, b) {
+  return readTable_(spreadsheet, 'Activity_Logs').reverse().sort(function(a, b) {
     return String(b.Created_At || '').localeCompare(String(a.Created_At || ''));
   });
 }
@@ -2232,7 +2249,6 @@ function appendActivityLogEntries_(entries) {
   });
   if (pendingEntries.length === 0) return;
 
-  setupSheets_();
   var config = getConfig_();
   var spreadsheet = SpreadsheetApp.openById(config.spreadsheetId);
   var records = readTable_(spreadsheet, 'Activity_Logs');
@@ -2252,13 +2268,23 @@ function appendActivityLogEntries_(entries) {
     nextEntry.Metadata = nextEntry.Metadata && typeof nextEntry.Metadata === 'object'
       ? nextEntry.Metadata
       : {};
-    records.unshift(nextEntry);
+    records.push(nextEntry);
   });
 
-  records.sort(function(a, b) {
-    return String(b.Created_At || '').localeCompare(String(a.Created_At || ''));
-  });
-  writeTable_(spreadsheet, 'Activity_Logs', records.slice(0, ACTIVITY_LOG_MAX_RECORDS));
+  // Keep the physical row order stable. Once full, reuse only the oldest slots.
+  if (records.length > ACTIVITY_LOG_MAX_RECORDS) {
+    var oldest = records.map(function(entry, i) { return i; }).sort(function(a, b) {
+      return String(records[a].Created_At || '').localeCompare(String(records[b].Created_At || '')) || a - b;
+    });
+    var expired = new Set(oldest.slice(0, records.length - ACTIVITY_LOG_MAX_RECORDS));
+    var overflow = records.splice(ACTIVITY_LOG_MAX_RECORDS).filter(function(_, i) {
+      return !expired.has(i + ACTIVITY_LOG_MAX_RECORDS);
+    });
+    expired.forEach(function(i) {
+      if (i < ACTIVITY_LOG_MAX_RECORDS) records[i] = overflow.pop();
+    });
+  }
+  writeTable_(spreadsheet, 'Activity_Logs', records);
 }
 
 function createActivityLogEntry_(actor, action, summary, targetType, targetId, severity, metadata) {
@@ -2289,7 +2315,8 @@ function isShapePrintUser_(user) {
 }
 
 function isShapePrintLeader_(user) {
-  return Boolean(user) && competitionFundIsLeader_(user);
+  return Boolean(user) && user.Role === 'SuperAdmin'
+    && String(user.Email || '').trim().toLowerCase() !== SHAPE_PRINT_TEACHER_EMAIL;
 }
 
 function getWorkspaceAccessPolicy_() {
@@ -2519,20 +2546,39 @@ function handleUpdateRegistrationOptions_(payload) {
 
 function handleBootstrap_(payload) {
   var fresh = payload && (payload.fresh === true || String(payload.fresh) === 'true');
-  var state = fresh ? withLock_(function() { return loadState_({ fresh: true }); }) : loadState_();
-  var sessionContext = requireSessionContext_(state, payload);
-  return buildClientStateResultForUser_(state, sessionContext.user, {
+  var read = { fresh: fresh, withSession: true };
+  var state = fresh ? withLock_(function() {
+    var latest = loadState_(read);
+    // Direct Sheets edits may not have advanced the revision.
+    if (!cacheState_(latest)) invalidateWorkspaceCache_();
+    return latest;
+  }) : loadState_(read);
+  var sessionContext = requireSessionContext_(state, payload, null, read.sessions);
+  var result = buildClientStateResultForUser_(state, sessionContext.user, {
     sessionExpiresAt: sessionContext.session.Expires_At
   }, {
-    // The dashboard can render before the activity matrix arrives. This keeps
-    // normal workspace loading responsive when the workbook has many records.
     includeHeatmap: !(payload && (payload.includeHeatmap === false || String(payload.includeHeatmap) === 'false'))
   });
+  // Compare only the authenticated, role-filtered result. Revision alone cannot
+  // prove that the browser's snapshot still has the right contents or permissions.
+  if (!fresh && payload && payload.knownUserId === result.currentUser.User_ID
+      && payload.knownRevision === result.stateRevision && /^[A-Za-z0-9_-]{43}=$/.test(payload.knownDigest || '')) {
+    try {
+      if (hashSessionToken_(JSON.stringify(result.state)) === payload.knownDigest) {
+        result.unchangedDigest = payload.knownDigest;
+        delete result.state;
+      }
+    } catch (ignoreDigestError) {
+      // Sending the full state is always safe if comparison is unavailable.
+    }
+  }
+  return result;
 }
 
 function handleHeatmap_(payload) {
-  var state = loadState_();
-  var sessionContext = requireSessionContext_(state, payload);
+  var read = { withSession: true };
+  var state = loadState_(read);
+  var sessionContext = requireSessionContext_(state, payload, null, read.sessions);
   return {
     heatmap: buildHeatmapStats_(buildHeatmapSourceStateForUser_(state, sessionContext.user)),
     stateRevision: getStateRevision_(state)
@@ -2901,6 +2947,11 @@ function mergeClientStateForActor_(existingState, incomingState, actor) {
   }
 
   if (String(actor.Role || '') === 'SuperAdmin') {
+    var existingUserIds = existing.Users.map(function(user) { return String(user.User_ID); }).sort();
+    var incomingUserIds = incoming.Users.map(function(user) { return String(user.User_ID); }).sort();
+    if (JSON.stringify(existingUserIds) !== JSON.stringify(incomingUserIds)) {
+      throw new Error('ACCOUNT_ROSTER_CHANGED: 請重新同步名冊，並使用專用的帳號新增或移除功能。');
+    }
     nextState = incoming;
     nextState.Config_Stages = cloneObject_(existing.Config_Stages);
     preserveDesignServiceState_(nextState, existing);
@@ -2967,6 +3018,43 @@ function handleSaveState_(payload) {
       ? persistResult.assignmentEmailNotifications
       : []
   });
+}
+
+function handleRemoveUserAccount_(payload) {
+  var previousState = loadState_({ fresh: true });
+  var actor = requireSessionUser_(previousState, payload, ['SuperAdmin']);
+  var userId = String(payload.userId || '').trim();
+  if (!userId) throw new Error('找不到要移除的帳號。');
+  if (userId === String(actor.User_ID)) throw new Error('不能移除目前登入的帳號。');
+
+  var target = previousState.Users.find(function(user) { return String(user.User_ID) === userId; });
+  var receipt = { removedUserId: userId };
+  if (!target) return buildClientStateResultForUser_(previousState, actor, receipt, { includeHeatmap: false });
+
+  var config = getConfig_();
+  var credentials = readFreshWorkspaceTables_(config, ['Auth_Sessions', 'Password_Reset_Tokens']);
+  var nextState = cloneObject_(previousState);
+  nextState.Users = nextState.Users.filter(function(user) { return String(user.User_ID) !== userId; });
+  nextState.Meta.State_Revision = getStateRevision_(previousState) + 1;
+  var tables = {};
+  Object.keys(credentials).forEach(function(name) {
+    var remaining = credentials[name].filter(function(row) { return String(row.User_ID) !== userId; });
+    if (remaining.length !== credentials[name].length) tables[name] = remaining;
+  });
+  // Remove credentials with the account in the same Sheets batch, leaving project records intact.
+  writeStateTables_(SpreadsheetApp.openById(config.spreadsheetId), nextState, previousState, tables);
+
+  var saved = loadState_({ fresh: true });
+  if (getStateRevision_(saved) < nextState.Meta.State_Revision || saved.Users.some(function(user) {
+    return String(user.User_ID) === userId;
+  })) throw new Error('ACCOUNT_REMOVE_NOT_CONFIRMED: 雲端尚未確認移除，請重試確認。');
+
+  try {
+    appendActivityLogEntries_(buildStateAuditEntries_(previousState, saved, actor));
+  } catch (error) {
+    Logger.log('ACCOUNT_REMOVE_ACTIVITY_LOG_FAILED: ' + error);
+  }
+  return buildClientStateResultForUser_(saved, actor, receipt, { includeHeatmap: false });
 }
 
 // A retry identifies the same submission, independently of workbook revisions.
@@ -3145,7 +3233,6 @@ function handleClearProjectBusinessData_(payload) {
 }
 
 function loadStoredProjectStageRows_() {
-  setupSheets_();
   var config = getConfig_();
   var spreadsheet = SpreadsheetApp.openById(config.spreadsheetId);
   return readTable_(spreadsheet, 'Config_Stages');
@@ -5078,8 +5165,7 @@ function processDeferredDriveTrashQueue_() {
 }
 
 function handleGetActivityLogs_(payload) {
-  var state = loadState_();
-  var viewer = requireSessionUser_(state, payload, ['SuperAdmin', 'Admin']);
+  var viewer = requireCatalogStaff_(payload).actor;
   if (!isShapePrintUser_(viewer)) {
     throw new Error('FORBIDDEN: 操作紀錄僅限形印組查看。');
   }
@@ -5089,8 +5175,6 @@ function handleGetActivityLogs_(payload) {
 }
 
 function loadPasswordResetTokens_() {
-  setupSheets_();
-
   var config = getConfig_();
   var spreadsheet = SpreadsheetApp.openById(config.spreadsheetId);
   return readTable_(spreadsheet, 'Password_Reset_Tokens').map(function(record) {
@@ -5099,8 +5183,6 @@ function loadPasswordResetTokens_() {
 }
 
 function persistPasswordResetTokens_(records) {
-  setupSheets_();
-
   var config = getConfig_();
   var spreadsheet = SpreadsheetApp.openById(config.spreadsheetId);
   var normalizedRecords = ensureArray_(records).map(function(record) {
@@ -5140,7 +5222,6 @@ function normalizeShapePrintInviteRecord_(record) {
 }
 
 function loadShapePrintInvites_() {
-  setupSheets_();
   var config = getConfig_();
   var spreadsheet = SpreadsheetApp.openById(config.spreadsheetId);
   return readTable_(spreadsheet, 'Shape_Print_Invites').map(function(record) {
@@ -5149,7 +5230,6 @@ function loadShapePrintInvites_() {
 }
 
 function persistShapePrintInvites_(records) {
-  setupSheets_();
   var config = getConfig_();
   var spreadsheet = SpreadsheetApp.openById(config.spreadsheetId);
   var normalizedRecords = ensureArray_(records).map(function(record) {
@@ -5261,14 +5341,11 @@ function ensureShapePrintTeam_(state) {
 
 function writeStateTables_(spreadsheet, state, previousState, additionalTables) {
   var tables = {};
-  ['Config_Stages', 'Users', 'Teams', 'Purchase_Items', 'Assignments',
-    'Assignment_Resources', 'Assignment_Submissions', 'Files', 'Notifications',
-    'Discussion_Comments', 'Design_Service_Settings', 'Design_Service_Orders',
-    'Calendar_Events', 'Work_Items', 'Recycle_Bin'].forEach(function(name) {
-      if (!previousState || JSON.stringify(state[name]) !== JSON.stringify(previousState[name])) {
-        tables[name] = state[name];
-      }
-    });
+  WORKSPACE_TABLES.forEach(function(name) {
+    if (name !== 'Meta' && (!previousState || JSON.stringify(state[name]) !== JSON.stringify(previousState[name]))) {
+      tables[name] = state[name];
+    }
+  });
   if (!previousState || JSON.stringify(state.Meta) !== JSON.stringify(previousState.Meta)) {
     tables.Meta = Object.keys(state.Meta || {}).sort().map(function(key) {
       return { Key: key, Value: state.Meta[key] };
@@ -5279,6 +5356,7 @@ function writeStateTables_(spreadsheet, state, previousState, additionalTables) 
     tables[name] = additionalTables[name];
   });
   commitTablesAtomically_(spreadsheet, tables);
+  if (lockedWorkspace_) lockedWorkspace_.snapshot = JSON.stringify(state);
   cacheState_(state);
 }
 
@@ -5306,11 +5384,10 @@ function sanitizeUserRecord_(user) {
 }
 
 function loadAuthSessions_() {
-  var config = getConfig_();
-  var spreadsheet = SpreadsheetApp.openById(config.spreadsheetId);
-  return readTable_(spreadsheet, 'Auth_Sessions').map(function(record) {
-    return normalizeAuthSessionRecord_(record);
-  });
+  var rows = lockedWorkspace_ && lockedWorkspace_.rows.Auth_Sessions;
+  var records = rows ? tableValuesToRecords_('Auth_Sessions', rows)
+    : readTable_(SpreadsheetApp.openById(getConfig_().spreadsheetId), 'Auth_Sessions');
+  return records.map(normalizeAuthSessionRecord_);
 }
 
 function persistAuthSessions_(records) {
@@ -5324,16 +5401,16 @@ function persistAuthSessions_(records) {
   writeTable_(spreadsheet, 'Auth_Sessions', normalized);
 }
 
-function loadLoginUser_(email) {
-  var config = getConfig_();
-  var spreadsheet = SpreadsheetApp.openById(config.spreadsheetId);
-  return findUserByEmail_(readTable_(spreadsheet, 'Users'), email);
+function loadLoginUser_(email, includeSessions) {
+  var accounts = loadLiveAccounts_(includeSessions);
+  return findUserByEmail_(accounts.Users, email);
 }
 
 function upgradeLegacyLoginPassword_(user, password) {
   var config = getConfig_();
   var spreadsheet = SpreadsheetApp.openById(config.spreadsheetId);
-  var users = readTable_(spreadsheet, 'Users');
+  var users = lockedWorkspace_ && lockedWorkspace_.rows.Users
+    ? tableValuesToRecords_('Users', lockedWorkspace_.rows.Users) : readTable_(spreadsheet, 'Users');
   var storedUser = findUserByEmail_(users, user && user.Email);
 
   if (!storedUser) {
@@ -5343,7 +5420,6 @@ function upgradeLegacyLoginPassword_(user, password) {
   if (!isPasswordHash_(storedUser.Password)) {
     storedUser.Password = hashPassword_(password);
     writeTable_(spreadsheet, 'Users', users);
-    CacheService.getScriptCache().remove(getStateCacheKey_());
   }
 
   return storedUser;
@@ -5400,7 +5476,7 @@ function issueSession_(user) {
     oldest.Revoked_At = formatDateTime_(now);
   }
 
-  sessions.unshift(normalizeAuthSessionRecord_({
+  sessions.push(normalizeAuthSessionRecord_({
     Session_ID: generateSequentialId_('SES', sessions, 'Session_ID'),
     User_ID: String(user.User_ID || ''),
     Token_Hash: hashSessionToken_(rawToken),
@@ -5418,7 +5494,7 @@ function issueSession_(user) {
   };
 }
 
-function requireSessionContext_(state, payload, allowedRoles) {
+function requireSessionContext_(state, payload, allowedRoles, liveSessions) {
   var rawToken = String(payload && payload.sessionToken || '').trim();
   if (!rawToken) {
     throw new Error('AUTH_REQUIRED: 請重新登入後再繼續。');
@@ -5426,7 +5502,7 @@ function requireSessionContext_(state, payload, allowedRoles) {
 
   var tokenHash = hashSessionToken_(rawToken);
   var now = Date.now();
-  var sessions = cleanupAuthSessions_(loadAuthSessions_());
+  var sessions = cleanupAuthSessions_(liveSessions === undefined ? loadAuthSessions_() : liveSessions);
   var session = sessions.find(function(item) {
     return item.Token_Hash === tokenHash
       && !item.Revoked_At
@@ -5450,8 +5526,8 @@ function requireSessionContext_(state, payload, allowedRoles) {
   return { user: user, session: session };
 }
 
-function requireSessionUser_(state, payload, allowedRoles) {
-  return requireSessionContext_(state, payload, allowedRoles).user;
+function requireSessionUser_(state, payload, allowedRoles, liveSessions) {
+  return requireSessionContext_(state, payload, allowedRoles, liveSessions).user;
 }
 
 function handleLogoutSession_(payload) {
@@ -5605,7 +5681,7 @@ function buildClientStateResultForUser_(state, user, extraData, options) {
   result.stateRevision = getStateRevision_(state);
   result.release = APP_RELEASE;
   Object.assign(result, getRegistrationOptionsPayload_(state));
-  if (options.includeHeatmap !== false) {
+  if (!clientBuildsHeatmap_ && options.includeHeatmap !== false) {
     result.heatmap = buildHeatmapStats_(buildHeatmapSourceStateForUser_(state, user));
   }
   return result;
@@ -5773,15 +5849,17 @@ function ensureSheet_(spreadsheet, sheetName, headers) {
 
 function readTable_(spreadsheet, sheetName) {
   var schema = TABLE_SCHEMAS[sheetName];
-  var sheet = ensureSheet_(spreadsheet, sheetName, schema.headers);
-  var lastRow = sheet.getLastRow();
-  var lastColumn = Math.max(sheet.getLastColumn(), schema.headers.length);
-
-  if (lastRow <= 1) {
+  var sheet = spreadsheet.getSheetByName(sheetName);
+  var height = sheet && sheet.getLastRow();
+  if (!height) {
+    ensureSheet_(spreadsheet, sheetName, schema.headers);
     return [];
   }
-
-  var values = sheet.getRange(1, 1, lastRow, lastColumn).getValues();
+  var values = sheet.getRange(1, 1, height, schema.headers.length).getValues();
+  if (!values[0] || schema.headers.some(function(header, i) { return values[0][i] !== header; })) {
+    throw new Error('SYNC_NOT_CONFIRMED: 雲端資料欄位需要確認，請聯絡管理者。');
+  }
+  if (lockedWorkspace_) lockedWorkspace_.rows[sheetName] = values;
   return tableValuesToRecords_(sheetName, values);
 }
 
@@ -5791,6 +5869,7 @@ function tableValuesToRecords_(sheetName, values) {
     return String(value || '').trim();
   });
   var rows = values.slice(1);
+  var columns = schema.headers.map(function(header) { return headerRow.indexOf(header); });
 
   return rows.filter(function(row) {
     return row.some(function(cell) {
@@ -5798,8 +5877,8 @@ function tableValuesToRecords_(sheetName, values) {
     });
   }).map(function(row) {
     var record = {};
-    schema.headers.forEach(function(header) {
-      var index = headerRow.indexOf(header);
+    schema.headers.forEach(function(header, i) {
+      var index = columns[i];
       var rawValue = index >= 0 ? row[index] : '';
       record[header] = coerceValue_(rawValue, schema.types[header] || 'string');
     });
@@ -5813,8 +5892,31 @@ function writeTable_(spreadsheet, sheetName, records) {
   commitTablesAtomically_(spreadsheet, tables);
 }
 
+// Sheets omits trailing empty cells. Group adjacent edits and bound fragmentation
+// on bulk changes. Explicit empty rows clear the tail when records are removed.
+function changedRowRanges_(existing, rows) {
+  var ranges = [];
+  var height = Math.max(existing.length, rows.length);
+  for (var i = 0; i < height; i++) {
+    var before = existing[i];
+    if (before && rows[i] && rows[i].every(function(value, col) {
+      return value === (before[col] == null ? '' : before[col]);
+    })) continue;
+    var last = ranges[ranges.length - 1];
+    if (last && (last.end === i || ranges.length >= 32)) last.end = i + 1;
+    else ranges.push({ start: i, end: i + 1 });
+  }
+  return ranges;
+}
+
+function invalidateWorkspaceCache_() {
+  // A cache outage must not prevent an authoritative revision-checked write.
+  try { CacheService.getScriptCache().remove(getStateCacheKey_()); } catch (ignoreCacheError) {}
+}
+
 function commitTablesAtomically_(spreadsheet, tables) {
   var requests = [];
+  var changed = {};
   Object.keys(tables).forEach(function(name) {
     var schema = TABLE_SCHEMAS[name];
     if (!schema) throw new Error('Unknown data table: ' + name);
@@ -5825,34 +5927,50 @@ function commitTablesAtomically_(spreadsheet, tables) {
         return serializeValue_(record[header], schema.types[header] || 'string');
       });
     }));
-    var height = Math.max(rows.length, sheet.getLastRow(), 1);
     var width = schema.headers.length;
-    var existing = sheet.getRange(1, 1, Math.max(sheet.getLastRow(), 1), Math.min(width, sheet.getMaxColumns())).getValues();
-    if (JSON.stringify(existing) === JSON.stringify(rows)) return;
-    if (height > sheet.getMaxRows()) requests.push({ appendDimension: {
-      sheetId: sheet.getSheetId(), dimension: 'ROWS', length: height - sheet.getMaxRows()
+    var existing = lockedWorkspace_ && lockedWorkspace_.rows[name];
+    var maxColumns;
+    if (!existing) {
+      maxColumns = sheet.getMaxColumns();
+      existing = sheet.getRange(1, 1, Math.max(sheet.getLastRow(), 1), Math.min(width, maxColumns)).getValues();
+    }
+    var ranges = changedRowRanges_(existing, rows);
+    if (!ranges.length) return;
+    changed[name] = rows;
+    maxColumns = maxColumns || sheet.getMaxColumns();
+    var maxRows = sheet.getMaxRows();
+    var id = sheet.getSheetId();
+    if (rows.length > maxRows) requests.push({ appendDimension: {
+      sheetId: id, dimension: 'ROWS', length: rows.length - maxRows
     } });
-    if (width > sheet.getMaxColumns()) requests.push({ appendDimension: {
-      sheetId: sheet.getSheetId(), dimension: 'COLUMNS', length: width - sheet.getMaxColumns()
+    if (width > maxColumns) requests.push({ appendDimension: {
+      sheetId: id, dimension: 'COLUMNS', length: width - maxColumns
     } });
-    requests.push({ updateCells: {
-      range: { sheetId: sheet.getSheetId(), startRowIndex: 0, endRowIndex: height,
-        startColumnIndex: 0, endColumnIndex: width },
-      fields: 'userEnteredValue',
-      rows: rows.map(function(row) {
-        return { values: row.map(function(value) {
+    ranges.forEach(function(range) {
+      var updates = [];
+      for (var i = range.start; i < range.end; i++) {
+        updates.push({ values: (rows[i] || new Array(width).fill('')).map(function(value) {
           if (value === '' || value === null || value === undefined) return {};
           var typed = {};
           typed[typeof value === 'boolean' ? 'boolValue' : typeof value === 'number' ? 'numberValue' : 'stringValue'] = value;
           return { userEnteredValue: typed };
-        }) };
-      })
-    } });
+        }) });
+      }
+      requests.push({ updateCells: {
+        range: { sheetId: id, startRowIndex: range.start, endRowIndex: range.end,
+          startColumnIndex: 0, endColumnIndex: width },
+        fields: 'userEnteredValue', rows: updates
+      } });
+    });
   });
   if (!requests.length) return;
   SpreadsheetApp.flush();
   // On an ambiguous network result, the next read must consult Sheets, not old cache.
-  CacheService.getScriptCache().remove(getStateCacheKey_());
+  if (Object.keys(changed).some(function(name) { return WORKSPACE_TABLES.indexOf(name) >= 0; })) {
+    if (lockedWorkspace_) lockedWorkspace_.snapshot = null;
+    invalidateWorkspaceCache_();
+  }
+  if (lockedWorkspace_) Object.keys(changed).forEach(function(name) { delete lockedWorkspace_.rows[name]; });
   var response = UrlFetchApp.fetch('https://sheets.googleapis.com/v4/spreadsheets/'
     + encodeURIComponent(spreadsheet.getId()) + ':batchUpdate', {
       method: 'post', contentType: 'application/json',
@@ -5862,6 +5980,7 @@ function commitTablesAtomically_(spreadsheet, tables) {
   if (response.getResponseCode() < 200 || response.getResponseCode() >= 300) {
     throw buildSheetsSaveError_(response);
   }
+  if (lockedWorkspace_) Object.assign(lockedWorkspace_.rows, changed);
 }
 
 function parseSheetsApiFailure_(response) {
@@ -7548,7 +7667,7 @@ function handleLogin_(payload) {
 
   // Login only needs the account and session tables. Loading every workspace
   // table here made a valid sign-in wait for unrelated files and submissions.
-  var user = loadLoginUser_(email);
+  var user = loadLoginUser_(email, true);
   if (!user) {
     throwLoginFailure_(email);
   }
@@ -7823,8 +7942,8 @@ function handleGetShapePrintInvite_(payload) {
 }
 
 function handleCreateShapePrintInvite_(payload, sendEmail) {
-  var state = loadState_();
-  var actor = requireSessionUser_(state, payload, ['SuperAdmin']);
+  var state = loadLiveAccounts_(true, sendEmail);
+  var actor = requireSessionUser_(state, payload, ['SuperAdmin'], state.Auth_Sessions);
   if (sendEmail) assertRegistrationOpen_(state, 'shapePrint');
   var inviteeEmail = normalizeEmail_(payload && payload.email);
   var inviteeName = String(payload && payload.name || '').trim();
@@ -7921,8 +8040,7 @@ function sendShapePrintInviteEmail_(invite, url) {
 }
 
 function handleListShapePrintInvites_(payload) {
-  var state = loadState_();
-  requireSessionUser_(state, payload, ['SuperAdmin']);
+  requireCatalogStaff_(payload, true);
   var invites = loadShapePrintInvites_();
   if (cleanupShapePrintInvites_(invites)) {
     persistShapePrintInvites_(invites);
@@ -7936,8 +8054,7 @@ function handleListShapePrintInvites_(payload) {
 }
 
 function handleRevokeShapePrintInvite_(payload) {
-  var state = loadState_();
-  var actor = requireSessionUser_(state, payload, ['SuperAdmin']);
+  var actor = requireCatalogStaff_(payload, true).actor;
   var inviteId = String(payload && payload.inviteId || '').trim();
   if (!inviteId) {
     throw new Error('找不到要撤銷的形印組邀請。');
@@ -8196,8 +8313,7 @@ function handleRequestPasswordReset_(payload) {
     throw new Error('尚未設定 FRONTEND_BASE_URL，暫時無法寄送重設連結。');
   }
 
-  var state = loadState_();
-  var user = findUserByEmail_(state.Users, email);
+  var user = loadLoginUser_(email);
   if (!user || String(user.Status || '') !== 'Active'
     || (!isShapePrintUser_(user) && getWorkspaceAccessPolicy_().workspaceInternalOnly)) {
     return {
@@ -8248,7 +8364,7 @@ function handlePreviewPasswordReset_(payload) {
     throw new Error('缺少重設密碼驗證碼。');
   }
 
-  var state = loadState_();
+  var state = loadLiveAccounts_();
   var tokens = loadPasswordResetTokens_();
   var cleanupChanged = cleanupPasswordResetTokens_(tokens);
   var record = findActivePasswordResetRecord_(tokens, rawToken);
@@ -10029,13 +10145,9 @@ function dispatchCompetitionFundAction_(action, payload) {
   });
 }
 
-function competitionFundIsLeader_(user) {
-  return user.Role === 'SuperAdmin' && String(user.Email || '').trim().toLowerCase() !== SHAPE_PRINT_TEACHER_EMAIL;
-}
-
 function competitionFundCandidates_(users) {
   return users.filter(function(user) {
-    return user.Status === 'Active' && user.User_ID && (user.Role === 'Admin' || competitionFundIsLeader_(user));
+    return user.Status === 'Active' && user.User_ID && (user.Role === 'Admin' || isShapePrintLeader_(user));
   });
 }
 
@@ -10095,7 +10207,7 @@ function competitionFundLatestEvents_(events) {
 }
 
 function competitionFundCanConfirm_(actor, plan) {
-  return competitionFundIsLeader_(actor) || Boolean(plan && actor.Role === 'Admin' && plan.Manager_ID === actor.User_ID);
+  return isShapePrintLeader_(actor) || Boolean(plan && actor.Role === 'Admin' && plan.Manager_ID === actor.User_ID);
 }
 
 function competitionFundAnnouncementDeadline_(month, day) {
@@ -10107,7 +10219,7 @@ function competitionFundAnnouncementDeadline_(month, day) {
 
 function competitionFundBoard_(auth, data, requestedMonth) {
   var actor = auth.actor;
-  var canConfigure = competitionFundIsLeader_(actor);
+  var canConfigure = isShapePrintLeader_(actor);
   var canConfirm = competitionFundCanConfirm_(actor, data.plan);
   var board = { canConfigure: canConfigure, canConfirm: canConfirm, plan: null, rows: [], periods: [], selectedMonth: '', announcement: null,
     candidates: canConfigure ? competitionFundCandidates_(auth.users).map(function(user) {
@@ -10154,7 +10266,7 @@ function competitionFundBoard_(auth, data, requestedMonth) {
 }
 
 function saveCompetitionFund_(auth, payload) {
-  if (!competitionFundIsLeader_(auth.actor)) throw new Error('FORBIDDEN: 只有形印組長可設定競賽基金。');
+  if (!isShapePrintLeader_(auth.actor)) throw new Error('FORBIDDEN: 只有形印組長可設定競賽基金。');
   var data = readCompetitionFundTables_();
   var old = data.plan;
   var goal = payload.goal, amount = payload.amount, count = payload.count, startMonth = payload.startMonth;
@@ -10380,20 +10492,27 @@ function catalogRequestId_(payload) {
 
 function requireCatalogStaff_(payload, managerOnly) {
   if (!payload || !payload.sessionToken) throw new Error('AUTH_REQUIRED: 請先以形印組帳號登入。');
-  var auth = loadResumableUploadAuthState_();
-  return { actor: requireSessionUser_(auth, payload, managerOnly ? ['SuperAdmin'] : ['SuperAdmin', 'Admin']), users: auth.Users };
+  var auth = loadLiveAccounts_(true);
+  var roles = managerOnly ? ['SuperAdmin'] : ['SuperAdmin', 'Admin'];
+  return { actor: requireSessionUser_(auth, payload, roles, auth.Auth_Sessions), users: auth.Users };
 }
 
 function readCatalogTables_(names, initialize) {
   var config = getConfig_();
-  if (initialize) {
+  try {
+    return readFreshWorkspaceTables_(config, names);
+  } catch (error) {
+    // Only create absent catalog tabs. Never rewrite populated headers on a read.
+    if (!initialize || !error.rangeUnavailable) throw error;
     var spreadsheet = SpreadsheetApp.openById(config.spreadsheetId);
-    names.forEach(function(name) {
-      if (name.indexOf('Catalog_') === 0) ensureSheet_(spreadsheet, name, TABLE_SCHEMAS[name].headers);
+    var missing = names.filter(function(name) {
+      return name.indexOf('Catalog_') === 0 && !spreadsheet.getSheetByName(name);
     });
+    if (!missing.length) throw error;
+    missing.forEach(function(name) { ensureSheet_(spreadsheet, name, TABLE_SCHEMAS[name].headers); });
     SpreadsheetApp.flush();
+    return readFreshWorkspaceTables_(config, names);
   }
-  return readFreshWorkspaceTables_(config, names);
 }
 
 function writeCatalogTables_(tables) {
@@ -10536,6 +10655,24 @@ function catalogTargetView_(target, group, item, submissions, users, actor) {
   };
 }
 
+function catalogIndex_(records, key) {
+  var index = new Map();
+  records.forEach(function(row) {
+    if (!index.has(row[key])) index.set(row[key], row);
+  });
+  return index;
+}
+
+function catalogVersionIndex_(records, key) {
+  var index = new Map();
+  records.forEach(function(row) {
+    if (!index.has(row[key])) index.set(row[key], []);
+    index.get(row[key]).push(row);
+  });
+  index.forEach(function(versions) { versions.sort(function(a, b) { return b.Version - a.Version; }); });
+  return index;
+}
+
 function handleCatalogBoard_(payload) {
   var auth = requireCatalogStaff_(payload);
   var manager = auth.actor.Role === 'SuperAdmin';
@@ -10543,33 +10680,34 @@ function handleCatalogBoard_(payload) {
   var groups = tables.Catalog_Roster;
   var items = tables.Catalog_Items.filter(function(item) { return !item.Deleted_At; });
   var assignedItems = new Set(tables.Catalog_Targets.map(function(target) { return target.Item_ID; }));
-  var submissionsByTarget = Object.create(null);
-  tables.Catalog_Submissions.forEach(function(row) {
-    (submissionsByTarget[row.Target_ID] || (submissionsByTarget[row.Target_ID] = [])).push(row);
-  });
+  var groupsById = catalogIndex_(groups, 'Group_ID');
+  var itemsById = catalogIndex_(items, 'Item_ID');
+  var submissionsByTarget = catalogVersionIndex_(tables.Catalog_Submissions, 'Target_ID');
+  var contexts = new Map();
   var deletedItems = manager ? tables.Catalog_Items.filter(function(item) { return item.Deleted_At; }) : [];
   var purgeCounts = new Map(deletedItems.map(function(item) { return [item.Item_ID, { targets: 0, submissions: 0, attachments: new Set() }]; }));
   tables.Catalog_Targets.forEach(function(target) {
     var counts = purgeCounts.get(target.Item_ID);
     if (!counts) return;
     counts.targets++;
-    var submissions = submissionsByTarget[target.Target_ID] || [];
+    var submissions = submissionsByTarget.get(target.Target_ID) || [];
     counts.submissions += submissions.length;
     submissions.forEach(function(row) { if (row.Drive_File_ID) counts.attachments.add(row.Drive_File_ID); });
   });
-  var rows = tables.Catalog_Targets.filter(function(target) {
-    return manager || target.Reviewer_ID === auth.actor.User_ID;
-  }).map(function(target) {
-    var group = catalogFind_(groups, 'Group_ID', target.Group_ID);
-    var item = catalogFind_(items, 'Item_ID', target.Item_ID);
-    if (!group || !item || (!manager && !catalogIsEligibleReviewer_(auth.actor, group))) return null;
-    var versions = (submissionsByTarget[target.Target_ID] || []).sort(function(a, b) { return b.Version - a.Version; });
+  var rows = tables.Catalog_Targets.map(function(target) {
+    var group = groupsById.get(target.Group_ID);
+    var item = itemsById.get(target.Item_ID);
+    if (!group || !item) return null;
+    var versions = submissionsByTarget.get(target.Target_ID) || [];
+    // A producer can be responsible for an order without being its intake reviewer.
+    if (!contexts.has(target.Target_ID)) contexts.set(target.Target_ID, { target: target, group: group, item: item, versions: versions });
+    if (!manager && (target.Reviewer_ID !== auth.actor.User_ID || !catalogIsEligibleReviewer_(auth.actor, group))) return null;
     return catalogTargetView_(target, group, item, versions, auth.users, auth.actor);
   }).filter(Boolean);
   return Object.assign({
     manager: manager,
     rows: rows,
-    service: catalogServiceBoard_(tables, auth, rows),
+    service: catalogServiceBoard_(tables, auth, rows, contexts),
     groups: manager ? groups.map(catalogGroupView_) : [],
     items: manager ? items.map(function(item) { return catalogItemView_(item, assignedItems.has(item.Item_ID)); }) : [],
     deletedItems: deletedItems.map(function(item) {
@@ -10624,8 +10762,8 @@ function catalogServiceEligibleUsers_(users, settings, group) {
   });
 }
 
-function catalogServiceContext_(tables, order) {
-  var context = order && catalogTargetContext_(tables, order.Target_ID);
+function catalogServiceContext_(tables, order, index) {
+  var context = order && (index ? index.targets.get(order.Target_ID) : catalogTargetContext_(tables, order.Target_ID));
   if (!context) return null;
   var latest = context.versions[0];
   var source = order.Source_ID ? catalogFind_(context.versions, 'Submission_ID', order.Source_ID)
@@ -10633,7 +10771,7 @@ function catalogServiceContext_(tables, order) {
   if (!source && (order.Source_ID || ['requested', 'cancelled'].indexOf(order.Status) < 0)) return null;
   return { target: context.target, item: context.item, group: context.group, source: source, order: order,
     sourceStatus: latest?.Status || 'waiting',
-    results: tables.Catalog_Service_Files.filter(function(row) { return row.Order_ID === order.Order_ID; })
+    results: index ? index.results.get(order.Order_ID) || [] : tables.Catalog_Service_Files.filter(function(row) { return row.Order_ID === order.Order_ID; })
       .sort(function(a, b) { return b.Version - a.Version; }) };
 }
 
@@ -10650,7 +10788,8 @@ function catalogServiceResultReviewerId_(ctx, users) {
   return isShapePrintLeader_(author) ? author.User_ID : '';
 }
 
-function catalogServiceBoard_(tables, auth, rows) {
+function catalogServiceBoard_(tables, auth, rows, contexts) {
+  var index = { targets: contexts, results: catalogVersionIndex_(tables.Catalog_Service_Files, 'Order_ID') };
   var actor = auth.actor;
   var manager = actor.Role === 'SuperAdmin';
   var orders = tables.Catalog_Service_Orders;
@@ -10673,7 +10812,7 @@ function catalogServiceBoard_(tables, auth, rows) {
     fileLimit: CATALOG_FILE_LIMIT,
     candidates: manager ? candidates.map(function(user) { return { id: user.User_ID, name: user.Name, legacyTeamId: user.Team_ID }; }) : [],
     cases: orders.slice().reverse().map(function(order) {
-      var ctx = catalogServiceContext_(tables, order);
+      var ctx = catalogServiceContext_(tables, order, index);
       if (!ctx) return null;
       var manage = catalogServiceIsManager_(ctx, actor);
       var owns = catalogServiceIsOwner_(ctx, actor);
@@ -10782,7 +10921,7 @@ function handleCatalogGuestRequestService_(payload) {
   if (existing || orders.some(function(order) { return order.Target_ID === identity.targetId && order.Status !== 'cancelled'; })) {
     throw new Error('CATALOG_CHANGED: 此收件已有排版案件。請更新狀態後再確認。');
   }
-  var users = loadResumableUploadAuthState_().Users;
+  var users = loadLiveAccounts_().Users;
   var candidate = String(payload.memberId || '');
   if (!candidate) throw new Error('CATALOG_SERVICE_INPUT: 請先選擇一位排版人員。');
   catalogServiceResolveOwner_(tables, { users: users }, ctx.group, candidate);
@@ -11386,9 +11525,8 @@ function catalogGuestCanChooseService_(context, window) {
 }
 
 function catalogGuestServiceCandidates_(context) {
-  var users = loadResumableUploadAuthState_().Users;
-  var settings = readCatalogTables_(['Design_Service_Settings']).Design_Service_Settings;
-  return catalogServiceEligibleUsers_(users, settings, context.group);
+  var tables = readCatalogTables_(['Users', 'Design_Service_Settings']);
+  return catalogServiceEligibleUsers_(tables.Users, tables.Design_Service_Settings, context.group);
 }
 
 function catalogAssertInitialServiceChoice_(context) {
@@ -11814,8 +11952,9 @@ function handleGetFilePreview_(payload) {
     var catalogRecord = getCatalogPreviewRecord_(payload);
     return buildServerFilePreview_('catalog-submission', catalogRecord.Submission_ID, catalogRecord.Drive_File_ID);
   }
-  var state = loadState_();
-  var actor = requireSessionUser_(state, payload);
+  var read = { withSession: true };
+  var state = loadState_(read);
+  var actor = requireSessionUser_(state, payload, null, read.sessions);
   var recordType = String(payload.recordType || '');
   var recordId = String(payload.recordId || '').trim();
   if (!isShapePrintUser_(actor) && !hasStudentTeamForUser_(actor)) {
@@ -12187,22 +12326,6 @@ function normalizeEmbeddedDateTimes_(text) {
   });
 }
 
-function buildNotificationNormalizationFingerprint_(notification) {
-  return JSON.stringify({
-    Notification_ID: String(notification && notification.Notification_ID || ''),
-    User_ID: String(notification && notification.User_ID || ''),
-    Type: String(notification && notification.Type || ''),
-    Title: String(notification && notification.Title || ''),
-    Message: String(notification && notification.Message || ''),
-    Created_At: String(notification && notification.Created_At || ''),
-    Read: Boolean(notification && notification.Read),
-    Tab: String(notification && notification.Tab || ''),
-    Ref_Type: String(notification && notification.Ref_Type || ''),
-    Ref_ID: String(notification && notification.Ref_ID || ''),
-    Priority: String(notification && notification.Priority || '')
-  });
-}
-
 function getTimeZoneOffsetString_(timeZone) {
   var offsetRaw = Utilities.formatDate(new Date(), timeZone, 'Z');
   if (!offsetRaw || offsetRaw.length !== 5) {
@@ -12499,9 +12622,12 @@ function cloneObject_(value) {
 function withLock_(callback) {
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
+  // Reuse snapshots only inside this critical section, never across lock boundaries.
+  lockedWorkspace_ = { rows: {} };
   try {
     return callback();
   } finally {
+    lockedWorkspace_ = null;
     lock.releaseLock();
   }
 }

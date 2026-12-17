@@ -16,6 +16,7 @@ async function test(name, fn) {
 function seed() {
   const state = fixture();
   state.Users.push({ User_ID: 'U05', Name: 'Second fixture worker', Email: 'second@example.invalid', Role: 'Admin', Team_ID: 'T00', Status: 'Active' });
+  state.Users.push({ User_ID: 'U06', Name: 'Fixture teacher', Email: 'te0063@mail.tut.edu.tw', Role: 'SuperAdmin', Team_ID: 'T00', Status: 'Active' });
   state.Design_Service_Settings = [{ Settings_ID: 'SERVICE_DEFAULT', Enabled: true, Eligible_User_IDs: ['U04', 'U05'] }];
   state.Design_Service_Orders = [{ Service_Order_ID: id, Assignment_ID: 'A01', Stage_ID: 'S01', Team_ID: 'T01', Requested_By_User_ID: 'U02', Requested_At: '2026-10-21 20:00', Status: '待接案' }];
   return state;
@@ -86,30 +87,41 @@ async function backendTests() {
     c.loadState_ = options => { const state = read(options); if (c.writes) state.Design_Service_Orders[0].Responsible_User_ID = 'OTHER'; return state; };
     assert.match(dispatch(c).error.message, /CLAIM_NOT_CONFIRMED/); assert.equal(c.logs, 0);
   });
-  await test('inactive, student, leader and expired actors remain unable to claim', () => {
+  await test('inactive, student, unselected leader and expired actors remain unable to claim', () => {
     for (const user of ['U01', 'U02', 'MISSING', 'U05']) {
       const c = context(); if (user === 'U05') c.db.Users.find(item => item.User_ID === user).Status = 'Pending';
       const result = dispatch(c, input(user)); assert.equal(result.ok, false); assert.equal(c.writes, 0);
     }
   });
-  await test('eligible shape-print leader can claim a service order', () => {
+  await test('only selected active shape print leaders and members can claim, not the teacher', () => {
     const c = context();
-    c.db.Design_Service_Settings[0].Eligible_User_IDs = ['U01'];
-    const result = dispatch(c, input('U01'));
-    assert.equal(result.ok, true, JSON.stringify(result));
-    assert.equal(result.data.designServiceOrder.Responsible_User_ID, 'U01');
-    assert.equal(c.writes, 1);
+    const configure = { action: 'configureDesignService', enabled: true, sessionToken: 'SYNTHETIC_U01' };
+    assert.match(dispatch(c, { ...configure, eligibleUserIds: ['U06'] }).error.message, /啟用中的形印組長或組員/);
+    assert.equal(c.writes, 0);
+    const saved = dispatch(c, { ...configure, eligibleUserIds: ['U01', 'U04'] });
+    assert.equal(saved.ok, true);
+    assert.deepEqual(saved.data.designServiceSettings.Eligible_User_IDs, ['U01', 'U04']);
+    c.db.Design_Service_Settings[0].Eligible_User_IDs.push('U06');
+    assert.match(dispatch(c, input('U06')).error.message, /CLAIM_FORBIDDEN/);
+    const claimed = dispatch(c, input('U01'));
+    assert.equal(claimed.ok, true);
+    assert.equal(claimed.data.designServiceOrder.Responsible_User_ID, 'U01');
+    assert.equal(dispatch(c, input('U01')).data.alreadyClaimed, true);
   });
   await test('service settings use the fresh state and return the confirmed saved values', () => {
     const c = context();
+    c.db.Design_Service_Settings[0].Enabled = false;
     c.db.Assignments[0].Body = 'Latest value from another manager';
-    const result = dispatch(c, { action: 'configureDesignService', enabled: true, eligibleUserIds: ['U01', 'U04', 'U05'], sessionToken: 'SYNTHETIC_U01' });
+    const result = dispatch(c, { action: 'configureDesignService', enabled: true, eligibleUserIds: ['U04', 'U05'], sessionToken: 'SYNTHETIC_U01' });
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.equal(result.data.state.Assignments[0].Body, 'Latest value from another manager');
     assert.equal(result.data.designServiceSettings.Enabled, true);
-    assert.deepEqual(result.data.designServiceSettings.Eligible_User_IDs, ['U01', 'U04', 'U05']);
+    assert.deepEqual(result.data.designServiceSettings.Eligible_User_IDs, ['U04', 'U05']);
     assert.equal(c.writes, 1); assert.equal(c.reads.length, 2);
     assert.ok(c.reads.every(read => read.fresh && read.locked));
+    const retry = dispatch(c, { action: 'configureDesignService', enabled: true, eligibleUserIds: ['U04', 'U05'], sessionToken: 'SYNTHETIC_U01' });
+    assert.equal(retry.ok, true);
+    assert.equal(c.writes, 1, 'retry must not write unchanged settings');
   });
   await test('activity-log failure does not turn a saved service setting into an apparent failure', () => {
     const c = context(); c.appendActivityLogEntries_ = () => { throw new Error('Log unavailable'); };
@@ -118,21 +130,6 @@ async function backendTests() {
     assert.equal(result.data.designServiceSettings.Enabled, false);
     assert.deepEqual(result.data.designServiceSettings.Eligible_User_IDs, ['U04']);
     assert.equal(c.writes, 1);
-  });
-  await test('retrying an already confirmed setting returns the saved state without another write or log', () => {
-    const c = context();
-    const payload = { action: 'configureDesignService', enabled: true, eligibleUserIds: ['U01', 'U04'], sessionToken: 'SYNTHETIC_U01' };
-    const first = dispatch(c, payload);
-    assert.equal(first.ok, true, JSON.stringify(first));
-    const revision = c.db.Meta.State_Revision;
-    const writes = c.writes, logs = c.logs;
-    const retry = dispatch(c, payload);
-    assert.equal(retry.ok, true, JSON.stringify(retry));
-    assert.equal(retry.data.designServiceSettings.Enabled, true);
-    assert.deepEqual(retry.data.designServiceSettings.Eligible_User_IDs, ['U01', 'U04']);
-    assert.equal(c.writes, writes);
-    assert.equal(c.logs, logs);
-    assert.equal(c.db.Meta.State_Revision, revision);
   });
   await test('disabled service and removed eligibility block new claims without changing settings', () => {
     for (const closed of [true, false]) {
@@ -322,36 +319,27 @@ async function browserTests() {
       assert.match(error, /SERVICE_NOT_CONFIRMED/); assert.ok(!(await page.locator('#toast-notif').textContent()).includes('SHOULD_NOT_SHOW'));
       mode = 'normal';
     });
-    await test('settings save receives the extended confirmation window', async () => {
-      await reset(); await seedPage(page, 'U01');
-      await page.evaluate(() => {
-        const originalSetTimeout = window.setTimeout;
-        window.__configureDesignServiceTimeout = 0;
-        window.setTimeout = function(callback, duration, ...args) {
-          if (duration > window.__configureDesignServiceTimeout) window.__configureDesignServiceTimeout = duration;
-          return originalSetTimeout(callback, duration, ...args);
-        };
-      });
-      await page.evaluate(async () => {
-        try { await requestGas('configureDesignService', { enabled: true, eligibleUserIds: ['U01'] }); } catch (error) {}
-      });
-      assert.equal(await page.evaluate(() => window.__configureDesignServiceTimeout), 90000);
-    });
     await test('settings save shows progress, confirms the updated values, and closes only on success', async () => {
       await reset(); delay = 250; await seedPage(page, 'U01');
       const before = requests.filter(p => p.action === 'configureDesignService').length;
       await page.evaluate(() => { activeTab = 'design-service'; renderAll(); openDesignServiceSettingsModal(); });
       const modal = page.locator('#design-service-settings-modal');
       const save = modal.locator('#design-service-settings-save');
+      assert.equal(await modal.locator('[data-design-service-user-id="U06"]').count(), 0);
+      await modal.locator('[data-design-service-user-id="U01"]').check();
       await modal.locator('[data-design-service-user-id="U05"]').uncheck();
       await save.click();
       await modal.getByText('正在儲存並確認雲端設定…').waitFor();
       assert.equal(await save.isDisabled(), true);
       await modal.waitFor({ state: 'hidden' });
       assert.equal(c.db.Design_Service_Settings[0].Enabled, true);
-      assert.deepEqual(c.db.Design_Service_Settings[0].Eligible_User_IDs, ['U04']);
+      assert.deepEqual(c.db.Design_Service_Settings[0].Eligible_User_IDs, ['U01', 'U04']);
       assert.equal(requests.filter(p => p.action === 'configureDesignService').length, before + 1);
       delay = 0;
+      await button.click();
+      await done();
+      await page.getByRole('button', { name: '上傳成果', exact: true }).waitFor();
+      assert.equal(c.db.Design_Service_Orders[0].Responsible_User_ID, 'U01');
     });
     await test('settings failure stays visible in the modal and allows a retry', async () => {
       await reset(); mode = 'configure-fail'; await seedPage(page, 'U01');

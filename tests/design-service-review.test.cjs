@@ -16,7 +16,7 @@ async function test(name, fn) {
 function context() {
   const c = backend(), seed = fixture();
   seed.Users.push({ User_ID: 'U05', Name: 'Fixture teacher', Email: 'te0063@mail.tut.edu.tw', Team_ID: 'T00', Role: 'SuperAdmin', Status: 'Active' });
-  seed.Users.push({ User_ID: 'U06', Name: 'Second fixture leader', Email: 'second-leader@example.invalid', Team_ID: 'T00', Role: 'SuperAdmin', Status: 'Active' });
+  seed.Users.push({ User_ID: 'U06', Name: 'Another fixture leader', Email: 'leader2@example.invalid', Team_ID: 'T00', Role: 'SuperAdmin', Status: 'Active' });
   seed.Design_Service_Orders = [{ Service_Order_ID: id, Assignment_ID: 'A01', Stage_ID: 'S01', Team_ID: 'T01',
     Responsible_User_ID: 'U04', Responsible_Name: 'Fixture worker', Status: '待審核', File_Name: 'synthetic-result.ai',
     Drive_File_ID: 'SYNTHETIC_FILE', Submitted_At: '2026-10-22 09:00', Review_Note: '' }];
@@ -45,6 +45,34 @@ const input = (extra = {}) => ({ action: 'reviewDesignServiceOrder', serviceOrde
   expectedDriveFileId: 'SYNTHETIC_FILE', expectedSubmittedAt: '2026-10-22 09:00', sessionToken: 'SYNTHETIC_U01', ...extra });
 const dispatch = (c, payload = input()) => c.doPost({ postData: { contents: JSON.stringify(payload) } });
 async function backendTests() {
+  await test('a leader-owned result can be returned or approved only by that leader', () => {
+    for (const decision of ['通過', '退件']) {
+      const c = context();
+      const order = c.db.Design_Service_Orders[0];
+      order.Responsible_User_ID = 'U01';
+      const review = input({ status: decision, reviewNote: decision === '退件' ? '調整排版' : '' });
+      for (const actor of ['U04', 'U05', 'U06']) {
+        assert.match(dispatch(c, { ...review, sessionToken: 'SYNTHETIC_' + actor }).error.message, /FORBIDDEN/);
+      }
+      assert.equal(c.writes, 0);
+      const answer = dispatch(c, review);
+      assert.equal(answer.data.designServiceOrder.Reviewed_By_User_ID, 'U01');
+      assert.equal(answer.data.designServiceOrder.Status, decision === '通過' ? '已完成' : '退回修正');
+      assert.equal(dispatch(c, review).data.alreadyReviewed, true);
+      assert.equal(c.writes, 1);
+    }
+  });
+  await test('a different manager cannot submit files on behalf of the leader who owns the case', () => {
+    const c = context();
+    const order = c.db.Design_Service_Orders[0];
+    Object.assign(order, { Responsible_User_ID: 'U01', Status: '製作中' });
+    c.stale = clone(c.db);
+    const payload = { serviceOrderId: id, sessionToken: 'SYNTHETIC_U05' };
+    assert.throws(() => c.handleUploadDesignServiceDeliverable_(payload), /FORBIDDEN/);
+    assert.throws(() => c.handleLargeDesignServiceFormUpload_(payload), /FORBIDDEN/);
+    assert.throws(() => c.buildLargeUploadPageModel_({ ...payload, mode: 'design-service' }), /FORBIDDEN/);
+    assert.equal(c.canUploadDesignServiceOrder_(c.db, order, c.db.Users[0]), true);
+  });
   await test('approval bypasses stale caches under the lock and confirms the committed order', () => {
     const c = context(), r = dispatch(c); assert.equal(r.ok, true, JSON.stringify(r));
     assert.equal(r.data.reviewConfirmed, true); assert.equal(r.data.designServiceOrder.Status, '已完成');
@@ -90,21 +118,6 @@ async function backendTests() {
   await test('teachers with manager permissions can review without broadening access', () => {
     const c = context(), r = dispatch(c, input({ sessionToken: 'SYNTHETIC_U05' }));
     assert.equal(r.ok, true); assert.equal(r.data.designServiceOrder.Reviewed_By_User_ID, 'U05');
-  });
-  await test('only the producing shape-print leader can review the leader-owned result', () => {
-    const c = context();
-    c.db.Design_Service_Orders[0].Responsible_User_ID = 'U01';
-    c.db.Design_Service_Orders[0].Responsible_Name = 'Audit manager';
-    for (const user of ['U05', 'U06']) {
-      const denied = dispatch(c, input({ sessionToken: 'SYNTHETIC_' + user }));
-      assert.equal(denied.ok, false);
-      assert.match(denied.error.message, /FORBIDDEN/);
-      assert.equal(c.writes, 0);
-    }
-    const approved = dispatch(c, input());
-    assert.equal(approved.ok, true, JSON.stringify(approved));
-    assert.equal(approved.data.designServiceOrder.Reviewed_By_User_ID, 'U01');
-    assert.equal(c.writes, 1);
   });
   await test('missing order, missing deliverable, invalid decision and nonpending status fail without writes', () => {
     for (const change of [c => { c.db.Design_Service_Orders = []; }, c => { c.db.Design_Service_Orders[0].Drive_File_ID = ''; },

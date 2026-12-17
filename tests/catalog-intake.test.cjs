@@ -89,7 +89,7 @@ function fakeWorkspace() {
   c.jsonResponse_ = (ok, body, error) => clone({ ok, data: body, error: error ? { message: error.message } : null });
   c.readCatalogTables_ = names => {
     result.reads++;
-    return Object.fromEntries(Array.from(names, name => [name, clone(data[name])]));
+    return Object.fromEntries(Array.from(names, name => [name, clone(name === 'Users' ? seed.Users : data[name])]));
   };
   c.writeCatalogTables_ = tables => {
     assert.equal(lockDepth, 1, 'dedicated writes are locked');
@@ -108,7 +108,7 @@ function fakeWorkspace() {
     spreadsheetId: 'MOCK', timeZone: 'Asia/Taipei', passwordResetExpiryMinutes: 30 });
   seed.Users.forEach(user => { user.Password = c.hashPassword_('local-test-password', 'test-salt'); });
   c.loadState_ = () => c.normalizeState_(clone(seed));
-  c.loadResumableUploadAuthState_ = () => ({ Users: clone(seed.Users) });
+  c.loadLiveAccounts_ = () => ({ Users: clone(seed.Users), Auth_Sessions: clone(sessions), Meta: clone(seed.Meta) });
   c.loadLoginUser_ = email => clone(seed.Users.find(u => u.Email === email) || null);
   c.loadAuthSessions_ = () => clone(sessions);
   c.persistAuthSessions_ = records => { sessions = clone(records); };
@@ -695,15 +695,11 @@ function approvedServiceSource(f, number, options) {
 test('a verified group chooses a layout member before submitting; the manager then assigns approved material', () => {
   const f = fakeWorkspace();
   const a = createServiceIntake(f, '18', { verifyEmail: true, legacy: 'T02', allow: true });
-  f.data.Design_Service_Settings[0].Eligible_User_IDs.push('U01');
   assert.equal(f.call('catalogGuestDescribe', { linkToken: a.guest.linkToken }).serviceCandidates, undefined);
   const first = f.call('catalogGuestDescribe', a.guest);
   assert.equal(first.latest, null);
   assert.equal(first.serviceSelectionRequired, true);
-  assert.deepEqual(first.serviceCandidates, [
-    { id: 'U01', name: 'Audit manager' },
-    { id: 'U05', name: '收件組員' }
-  ]);
+  assert.deepEqual(first.serviceCandidates, [{ id: 'U05', name: '收件組員' }]);
   assert.throws(() => submitServiceMaterial(f, a), /CATALOG_SERVICE_SELECTION_REQUIRED/);
   const payload = { ...a.guest, memberId: 'U05', requestId: requestId() };
   assert.throws(() => f.call('catalogGuestRequestService', { ...payload, guestGrant: '' }), /VERIFY_REQUIRED/);
@@ -762,29 +758,6 @@ test('layout choice never blocks submission when no eligible member is available
   assert.equal(f.call('catalogGuestRequestService', { ...intake.guest, memberId: 'U05', requestId: requestId() }).intake.service.status, 'requested');
 });
 
-test('a shape-print leader may review their own layout result, but another leader may not', () => {
-  const f = fakeWorkspace();
-  const a = approvedServiceSource(f, '18', { allow: false, format: 'file' });
-  f.data.Design_Service_Settings[0].Eligible_User_IDs.push('U01');
-  const order = f.staff('catalogServiceCreate', { targetId: a.target.id, sourceId: a.source.Submission_ID,
-    ownerId: 'U01', requestId: requestId(), dueAt: taipeiDue(f.clock + day), brief: '組長自行製作' });
-  const upload = { orderId: order.orderId, revision: order.revision, requestId: requestId(), fileName: 'layout.pdf', fileSize: 3 };
-  f.staff('catalogServiceBegin', upload, 'U01');
-  const result = f.staff('catalogServiceChunk', { orderId: order.orderId, requestId: upload.requestId,
-    start: 0, end: 2, base64: 'UERG' }, 'U01');
-  assert.ok(result.resultId);
-
-  const secondLeader = f.seed.Users.find(user => user.User_ID === 'U05');
-  secondLeader.Role = 'SuperAdmin';
-  secondLeader.Email = 'second-leader@example.invalid';
-  const review = { operation: 'review', orderId: order.orderId,
-    revision: f.staff('catalogBoard').service.cases[0].revision, resultId: result.resultId,
-    requestId: requestId(), decision: 'approved' };
-  assert.equal(f.staff('catalogBoard', {}, 'U05').service.cases[0].canReview, false);
-  assert.throws(() => f.staff('catalogServiceChange', review, 'U05'), /FORBIDDEN/);
-  assert.equal(f.staff('catalogServiceChange', review, 'U01').status, 'completed');
-});
-
 test('catalog layout uploads keep original and result versions separate and protect their history', () => {
   const f = fakeWorkspace();
   const a = approvedServiceSource(f, '16', { allow: false, format: 'file' });
@@ -838,6 +811,42 @@ test('catalog layout uploads keep original and result versions separate and prot
   assert.equal(f.files.get(a.source.Drive_File_ID).trashed, undefined);
 });
 
+test('selected leaders can claim layout work; only the producing leader can review their result', () => {
+  const f = fakeWorkspace();
+  for (const [id, name, email] of [['U06', '指導老師', f.c.SHAPE_PRINT_TEACHER_EMAIL], ['U07', '另一位組長', 'leader2@example.invalid']]) {
+    const user = { User_ID: id, Name: name, Email: email, Team_ID: 'T00', Role: 'SuperAdmin', Status: 'Active' };
+    f.seed.Users.push(user);
+    f.tokens[id] = f.c.issueSession_(user).token;
+  }
+  const a = approvedServiceSource(f, '16');
+  f.data.Design_Service_Settings[0].Eligible_User_IDs = ['U01', 'U06'];
+  const fixtureOrder = f.staff('catalogServiceCreate', { targetId: a.target.id, sourceId: a.source.Submission_ID, requestId: requestId(),
+    dueAt: taipeiDue(f.clock + day), brief: '專刊排版' });
+  const read = actor => f.staff('catalogBoard', {}, actor).service.cases.find(row => row.id === fixtureOrder.orderId);
+  assert.equal(read('U01').canClaim, true);
+  assert.equal(read('U06').canClaim, false);
+  const claim = { orderId: fixtureOrder.orderId, operation: 'claim', revision: fixtureOrder.revision, requestId: requestId() };
+  assert.throws(() => f.staff('catalogServiceChange', claim, 'U06'), /FORBIDDEN/);
+  const making = f.staff('catalogServiceChange', claim, 'U01');
+  f.data.Design_Service_Settings[0].Eligible_User_IDs = [];
+  assert.equal(read('U01').canUpload, true, 'removing eligibility does not remove ownership');
+  const upload = { orderId: making.orderId, revision: making.revision, requestId: requestId(), fileName: 'layout.pdf', fileSize: 3 };
+  assert.throws(() => f.staff('catalogServiceBegin', upload, 'U07'), /FORBIDDEN/);
+  f.staff('catalogServiceBegin', upload, 'U01');
+  const result = f.staff('catalogServiceChunk', { ...upload, start: 0, end: 2, base64: 'UERG' }, 'U01');
+  const review = { orderId: upload.orderId, operation: 'review', revision: read('U01').revision, requestId: requestId(),
+    resultId: result.resultId, decision: 'returned', note: '再檢查頁碼' };
+  for (const actor of ['U06', 'U07']) {
+    assert.equal(read(actor).canReview, false);
+    assert.equal(read(actor).reviewReservedForOwner, true);
+    assert.throws(() => f.staff('catalogServiceChange', review, actor), /只能由製作的形印組長本人審核/);
+  }
+  assert.equal(read('U01').canReview, true);
+  assert.equal(f.staff('catalogServiceChange', review, 'U01').status, 'returned');
+  assert.equal(f.data.Catalog_Service_Files[0].Reviewed_By, 'U01');
+  assert.deepEqual(f.data.Catalog_Submissions, [a.source]);
+});
+
 test('reassigning a catalog layout case during the last upload chunk does not accept the former owner result', () => {
   const f = fakeWorkspace();
   const a = approvedServiceSource(f);
@@ -855,9 +864,14 @@ test('reassigning a catalog layout case during the last upload chunk does not ac
   assert.deepEqual(f.data.Catalog_Submissions, [a.source]);
 });
 
-test('the private page requires the layout choice first, then guest submits and staff reviews the result', { timeout: 60000 }, async () => {
+test('a guest chooses a leader before submitting; that leader alone can review the produced result in the UI', { timeout: 60000 }, async () => {
   const f = fakeWorkspace();
   const source = createServiceIntake(f, '17');
+  const teacher = { User_ID: 'U06', Name: '測試指導老師', Email: f.c.SHAPE_PRINT_TEACHER_EMAIL, Team_ID: 'T00', Role: 'SuperAdmin', Status: 'Active' };
+  f.seed.Users.push(teacher);
+  f.tokens.U06 = f.c.issueSession_(teacher).token;
+  f.data.Design_Service_Settings[0].Eligible_User_IDs = ['U01', 'U05', 'U06'];
+  const leaderName = f.seed.Users.find(user => user.User_ID === 'U01').Name;
   const { server, url } = await startCatalogServer();
   let browser;
   const errors = [];
@@ -903,10 +917,11 @@ test('the private page requires the layout choice first, then guest submits and 
     await guest.getByRole('button', { name: '更新狀態' }).click();
     await guest.getByRole('heading', { name: '先選擇排版人員' }).waitFor();
     assert.equal(await guest.getByRole('button', { name: '開始填寫' }).isVisible(), false);
-    await guest.getByLabel('希望的排版人員').selectOption({ label: '收件組員' });
+    assert.equal(await guest.locator('#service-member option').filter({ hasText: teacher.Name }).count(), 0);
+    await guest.getByLabel('希望的排版人員').selectOption({ label: leaderName });
     assert.equal(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await guest.getByRole('button', { name: '確認人選' }).click();
-    await guest.getByText('已登記人選，待組長確認｜收件組員', { exact: true }).waitFor();
+    await guest.getByText('已登記人選，待組長確認｜' + leaderName, { exact: true }).waitFor();
     assert.equal(await guest.getByLabel('希望的排版人員').isVisible(), false);
     await nav(manager).getByRole('button', { name: '專刊代做', exact: true }).click();
     await manager.getByText('素材：待上傳・通過審核後可確認人選。', { exact: true }).waitFor();
@@ -925,19 +940,19 @@ test('the private page requires the layout choice first, then guest submits and 
     await editor.getByLabel('製作說明').fill('內部排版規格');
     await editor.getByRole('button', { name: '確認分工', exact: true }).click();
     await manager.getByText('代做：製作中', { exact: true }).waitFor();
-    const member = await makePage('U05');
-    await nav(member).getByRole('button', { name: '專刊代做', exact: true }).click();
-    await member.getByRole('button', { name: '上傳成果', exact: true }).click();
-    const upload = member.locator('#catalog-editor');
-    await upload.getByLabel('選擇成果檔案').setInputFiles({ name: 'layout.pdf', mimeType: 'application/pdf', buffer: Buffer.from('PDF') });
-    await upload.getByRole('button', { name: '上傳並送審' }).click();
-    await member.getByText('成果已上傳並送審。', { exact: true }).waitFor();
-    await manager.getByRole('button', { name: '重新整理', exact: true }).click();
+    await manager.getByRole('button', { name: '上傳成果', exact: true }).click();
+    await editor.getByLabel('選擇成果檔案').setInputFiles({ name: 'layout.pdf', mimeType: 'application/pdf', buffer: Buffer.from('PDF') });
+    await editor.getByRole('button', { name: '上傳並送審' }).click();
+    await manager.getByText('成果已上傳並送審。', { exact: true }).waitFor();
+    const teacherPage = await makePage('U06');
+    await nav(teacherPage).getByRole('button', { name: '專刊代做', exact: true }).click();
+    await teacherPage.getByText('這份成果由製作的組長本人審核。', { exact: true }).waitFor();
+    assert.equal(await teacherPage.getByRole('button', { name: '審核成果', exact: true }).count(), 0);
     await manager.getByRole('button', { name: '審核成果', exact: true }).click();
     await editor.getByRole('button', { name: '通過成果', exact: true }).click();
     await manager.getByText('代做：已完成', { exact: true }).waitFor();
     await guest.getByRole('button', { name: '更新狀態' }).click();
-    await guest.getByText('排版已完成｜收件組員', { exact: true }).waitFor();
+    await guest.getByText('排版已完成｜' + leaderName, { exact: true }).waitFor();
     assert.equal(await guest.getByText(/layout\.pdf|內部排版規格/).count(), 0);
     assert.deepEqual(errors, []);
   } finally {

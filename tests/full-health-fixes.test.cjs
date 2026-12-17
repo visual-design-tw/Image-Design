@@ -69,7 +69,11 @@ async function logicAudit() {
         const next=clone(storage);
         requests.filter(r=>r.updateCells).forEach(({updateCells:u})=>{
           const table=Object.values(next).find(t=>t.id===u.range.sheetId);
-          table.rows=u.rows.map(r=>r.values.map(cell=>Object.values(cell.userEnteredValue||{})[0]??''));
+          assert.equal(u.rows.length,u.range.endRowIndex-u.range.startRowIndex);
+          u.rows.forEach((r,i)=>{
+            table.rows[u.range.startRowIndex+i]=r.values.map(cell=>Object.values(cell.userEnteredValue||{})[0]??'');
+          });
+          while(table.rows.length && table.rows.at(-1).every(value=>value===''))table.rows.pop();
         });
         Object.assign(storage,next);
       }

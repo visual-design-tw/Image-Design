@@ -45,7 +45,8 @@ function backend() {
   c.getConfig_ = () => ({timeZone:'Asia/Taipei'});
   c.db = c.normalizeState_(fixture());
   c.loadState_ = () => clone(c.db);
-  c.loadResumableUploadAuthState_ = () => ({ Users: clone(c.db.Users) });
+  c.loadLiveAccounts_ = () => ({ Users: clone(c.db.Users), Meta: clone(c.db.Meta) });
+  c.loadLoginUser_ = email => c.findUserByEmail_(clone(c.db.Users), email);
   c.activityLogs = [];
   c.driveTrashQueue = [];
   c.loadActivityLogs_ = () => clone(c.activityLogs);
@@ -266,7 +267,60 @@ async function browserTests() {
         renderAll();
       };window.__reset();
     },fixture());
+    await test('returning users verify their snapshot in one request; manual refresh always requests full fresh data',async()=>{
+      const result=await page.evaluate(async()=>{
+        window.__reset();
+        const calls=[];
+        const cachedJson=JSON.stringify(window.__seed);
+        requestGas=async(action,payload,method='POST')=>{
+          calls.push({action,payload,method});
+          const data={currentUser:window.__seed.Users[0],stateRevision:1};
+          if(payload.knownDigest)data.unchangedDigest=payload.knownDigest;
+          else data.state=JSON.parse(cachedJson);
+          return {ok:true,data};
+        };
+        const loaded=await startWorkspaceHydration({preferredUserId:'U01',preserveCachedState:true,cachedJson,cachedRevision:1});
+        const title=state.Assignments[0].Title;
+        const range=getHeatmapDateRange();
+        const totals=buildHeatmapDatasetFromState({
+          Files:[{Upload_Time:range.startKey+' 08:30'},{Upload_Time:'bad date'}],
+          Purchase_Items:[{Created_At:'1999-01-01'}],Assignment_Submissions:[{Updated_At:range.endKey}]
+        }).summary;
+        await Promise.all([handleManualCloudRefresh(),handleManualCloudRefresh()]);
+        await new Promise(resolve=>setTimeout(resolve,350));
+        return {loaded,title,calls,totals};
+      });
+      assert.equal(result.loaded,true);
+      assert.equal(result.title,fixture().Assignments[0].Title);
+      assert.equal(result.totals.total,2);
+      assert.equal(result.totals.purchases,0);
+      assert.deepEqual(result.calls.map(item=>item.action),['bootstrap','bootstrap']);
+      assert.equal(result.calls[0].payload.knownDigest,crypto.createHash('sha256').update(JSON.stringify(fixture())).digest('base64url')+'=');
+      assert.equal(result.calls[1].method,'POST');
+      assert.deepEqual(result.calls[1].payload,{fresh:true,includeHeatmap:false});
+    });
+    await test('rapid board switches coalesce automatic loads, not manual refreshes or new sessions',async()=>{
+      const calls=await page.evaluate(async()=>{
+        window.__reset();
+        const calls=[];
+        requestGas=async action=>{
+          calls.push(action);
+          return {data:{rows:[],manager:true,canConfigure:true,canConfirm:true,periods:[],candidates:[],logs:[]}};
+        };
+        const automatic=()=>Promise.all([refreshCatalogWorkspace({automatic:true}),refreshCompetitionFund(undefined,undefined,false,{automatic:true})]);
+        await Promise.all([automatic(),automatic()]);
+        await automatic();
+        await refreshCatalogWorkspace();
+        await refreshCompetitionFund();
+        authEpoch++;
+        await automatic();
+        await Promise.all([refreshActivityLogs({silent:true}),refreshActivityLogs({silent:true})]);
+        return calls;
+      });
+      assert.deepEqual(calls,[...Array(3).fill(['catalogBoard','competitionFundBoard']).flat(),'getActivityLogs']);
+    });
     await test('all main desktop views render without errors',async()=>{
+      await page.evaluate(()=>window.__reset());
       await page.evaluate(()=>state.Config_Stages.push({...state.Config_Stages[0],Stage_ID:generateSequentialId('S',[],'Stage_ID'),Is_Active:false}));
       for(const tab of ['overview','notifications','files','calendar','work-items','design-service','purchase','teams','recycle']) {
         await page.evaluate(tab=>{activeTab=tab;renderAll();},tab);
