@@ -1115,7 +1115,6 @@
         @keyframes assignment-step-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
         @media (prefers-reduced-motion: reduce) { .assignment-wizard-panel { animation: none; } }
         .catalog-board { --catalog-accent: #0066cc; --catalog-border: #e4e8ee; --catalog-ink: #1d1d1f; --catalog-muted: #626975; min-width: 0; color: var(--catalog-ink); }
-        .catalog-hero { background: radial-gradient(ellipse at 100% 0, #dcecff, transparent 70%), linear-gradient(140deg, #fff 35%, #f3f7fd); border: 1px solid #dbe7f7; border-radius: 28px; padding: clamp(18px, 3vw, 28px); }
         .catalog-surface { background: #fff; border: 1px solid var(--catalog-border); border-radius: 22px; padding: clamp(14px, 2vw, 22px); min-width: 0; }
         .catalog-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 8px 14px; border: 1px solid var(--catalog-border); border-radius: 13px; background: #fff; font-size: .82rem; font-weight: 700; }
         .catalog-button:hover, .catalog-button[aria-pressed=true] { background: #edf5ff; border-color: #cfe1fa; color: var(--catalog-accent); }
@@ -1148,8 +1147,133 @@
         .catalog-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr)); gap: 8px; }
         .catalog-break { overflow-wrap: anywhere; }
         .catalog-board #catalog-editor, .catalog-board #catalog-link-panel { scroll-margin-top: 88px; }
-        .catalog-case-summary::-webkit-details-marker { display: none; }
-        [data-catalog-case][open] > .catalog-case-summary .catalog-case-chevron { transform: rotate(180deg); }
+        [data-catalog-workspace] {
+            --inset: clamp(16px, 2.2vw, 28px);
+            --line: #e9eaf0;
+            --soft: #f5f5f7;
+            container-type: inline-size;
+            background: #fff;
+            border: 1px solid var(--line);
+            border-radius: 24px;
+            box-shadow: 0 2px 4px #141b2d08;
+            font-family: "SF Pro Text", "PingFang TC", "Microsoft JhengHei", sans-serif;
+            -webkit-font-smoothing: antialiased;
+        }
+        [data-catalog-workspace] > .catalog-surface { border: 0; padding: var(--inset); }
+        [data-catalog-workspace] button:focus-visible, .catalog-search:focus-within, #catalog-item-filter:focus-visible { outline: 3px solid #8fc5fc; outline-offset: 2px; }
+        [data-catalog-workspace] button:disabled { opacity: .5; cursor: not-allowed; }
+        [data-catalog-workspace] .catalog-button { min-height: 40px; font-weight: 600; border-radius: 12px; }
+        .catalog-masthead, .catalog-row, #catalog-feedback, .catalog-row-toggle, [data-catalog-workspace] { scroll-margin-top: 94px; }
+        .catalog-masthead { padding: 22px var(--inset) 0; border-bottom: 1px solid var(--line); }
+        .catalog-title, .catalog-nav, .catalog-tools, .catalog-share-controls, .catalog-facts, .catalog-extra { display: flex; align-items: center; gap: 12px; }
+        .catalog-title { flex-wrap: wrap; padding-bottom: 15px; }
+        .catalog-title h2 { font-size: 25px; line-height: 1.25; font-weight: 720; letter-spacing: -.035em; }
+        .catalog-refresh { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; font-weight: 550; font-size: 13px; color: var(--catalog-muted); }
+        .catalog-refresh svg, .catalog-search svg { width: 16px; height: 16px; flex: none; }
+        .catalog-title .catalog-button, .catalog-row > .catalog-button:not(.catalog-button-primary) { color: var(--catalog-accent); background: #edf5ff; border-color: transparent; }
+        .catalog-nav { gap: clamp(16px, 4cqw, 32px); }
+        .catalog-nav button { min-height: 44px; padding: 0 0 5px; color: var(--catalog-muted); border-bottom: 3px solid transparent; font-weight: 550; font-size: 14px; }
+        .catalog-nav button[aria-pressed=true] { color: var(--catalog-accent); border-color: currentColor; font-weight: 700; }
+        #catalog-feedback { padding: 12px var(--inset); background: #f8f9fb; overflow-wrap: anywhere; }
+        .catalog-inbox { padding: var(--inset); }
+        .catalog-guide {
+            display: flex; align-items: center; gap: 14px; padding: 17px 19px; border-radius: 17px;
+            background: linear-gradient(110deg, #edf5ff, #f6f9ff);
+        }
+        .catalog-guide-icon { display: grid; place-items: center; width: 42px; height: 42px; flex: none; border-radius: 13px; color: #0069d5; background: #fff; box-shadow: 0 2px 7px #125cad0e; }
+        .catalog-guide-icon svg { width: 22px; height: 22px; }
+        .catalog-guide h3, .catalog-caption h3 { font-size: 17px; line-height: 1.4; letter-spacing: -.015em; font-weight: 700; }
+        .catalog-guide p, .catalog-caption p, .catalog-caption h3 + h3 { margin-top: 4px; color: var(--catalog-muted); line-height: 1.5; font-size: 13px; font-weight: 450; }
+        .catalog-guide .catalog-button { margin-left: auto; flex-shrink: 0; }
+        .catalog-tools { justify-content: space-between; margin: 25px 0 15px; }
+        .catalog-caption { min-width: 0; }
+        #catalog-item-filter { max-width: 100%; min-height: 40px; padding: 0 10px; border-radius: 11px; background: var(--soft); font-size: 14px; font-weight: 600; color: var(--catalog-ink); }
+        .catalog-search { display: flex; align-items: center; gap: 8px; min-width: 0; width: 225px; flex-shrink: 0; background: var(--soft); padding: 0 12px; border-radius: 11px; color: var(--catalog-muted); }
+        .catalog-search input { width: 100%; min-width: 0; height: 40px; font-size: 13px; background: transparent; color: var(--catalog-ink); outline: none; }
+        .catalog-search input::placeholder { color: #6c707a; }
+        .catalog-filters { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 13px; background: var(--soft); }
+        .catalog-filters button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 35px; flex: 1 0 auto; padding: 4px 7px; font-size: 13px; font-weight: 550; color: var(--catalog-muted); border: 1px solid transparent; border-radius: 10px; }
+        .catalog-filters span { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+        .catalog-filters [aria-pressed=true] { background: #fff; color: var(--catalog-ink); border-color: #e7e8ec; box-shadow: 0 1px 3px #18213314; }
+        .catalog-filters [aria-pressed=true] span { color: var(--catalog-accent); }
+        .catalog-rows { margin-top: 8px; }
+        [data-catalog-case] + [data-catalog-case] { border-top: 1px solid var(--line); }
+        .catalog-row { display: flex; align-items: center; gap: 16px; padding: 12px 0; }
+        .catalog-row-toggle { display: flex; flex: 1; gap: 20px; min-width: 0; align-items: center; padding: 6px 2px; min-height: 44px; text-align: left; border-radius: 10px; }
+        .catalog-row-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+        .catalog-row-name strong { display: block; font-size: 15px; line-height: 1.55; font-weight: 650; }
+        .catalog-row-name > span { display: block; color: var(--catalog-muted); font-size: 12px; margin-top: 3px; }
+        .catalog-state { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--catalog-muted); }
+        .catalog-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+        .catalog-state[data-catalog-status=link], .catalog-state[data-catalog-status=returned] { color: #a35506; }
+        .catalog-state[data-catalog-status=pending] { color: var(--catalog-accent); }
+        .catalog-state[data-catalog-status=approved] { color: #16714b; }
+        .catalog-state[data-catalog-status=closed] { color: #b02d26; }
+        .catalog-detail-label { color: var(--catalog-muted); font-size: 13px; display: inline-flex; gap: 8px; align-items: center; }
+        .catalog-detail-label::after { content: ""; width: 7px; height: 7px; margin: 0 3px 3px 0; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+        .catalog-row-toggle[aria-expanded=true] .catalog-detail-label::after { transform: rotate(225deg); margin-bottom: -3px; }
+        .catalog-row > .catalog-button { min-width: 116px; }
+        .catalog-details-body { margin-bottom: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; font-size: 13px; background: #fbfbfd; }
+        .catalog-facts, .catalog-extra { gap: 6px 18px; flex-wrap: wrap; color: var(--catalog-muted); overflow-wrap: anywhere; }
+        .catalog-details-body > details { margin-top: 12px; }
+        .catalog-requirements summary { cursor: pointer; font-weight: 600; }
+        .catalog-requirements p { margin-top: 6px; line-height: 1.7; }
+        .catalog-extra:not(:empty) { margin-top: 10px; }
+        .catalog-extra .catalog-button { font-size: 13px; min-height: 36px; padding: 4px 0; border: 0; background: transparent; color: var(--catalog-accent); }
+        .catalog-empty { padding: 36px 10px 18px; text-align: center; color: var(--catalog-muted); font-size: 14px; }
+        .catalog-empty button { color: var(--catalog-accent); min-height: 40px; font-weight: 600; }
+        .catalog-share-controls { margin-top: 18px; flex-wrap: wrap; }
+        .catalog-share-controls input { flex: 1 1 280px; }
+        @media (hover:hover) {
+            .catalog-row-toggle:hover .catalog-row-name strong, .catalog-nav button:hover, .catalog-refresh:hover, .catalog-filters button:hover, .catalog-extra .catalog-button:hover { color: #0056ad; }
+            .catalog-title .catalog-button:hover, .catalog-row > .catalog-button:not(.catalog-button-primary):hover { background: #dfedff; }
+        }
+        @media (prefers-reduced-motion: no-preference) {
+            .catalog-detail-label::after { transition: transform 150ms ease; }
+            .catalog-details-body { animation: assignment-step-enter 170ms ease-out; }
+        }
+        @container (max-width: 660px) {
+            .catalog-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+            .catalog-filters button { padding: 3px; min-height: 39px; }
+            .catalog-row-toggle { gap: 12px; }
+            .catalog-row { gap: 10px; }
+            .catalog-tools { flex-wrap: wrap; }
+            .catalog-search { flex: 1 0 200px; }
+        }
+        @container (max-width: 530px) {
+            .catalog-masthead { padding-top: 14px; }
+            .catalog-title { gap: 6px; padding-bottom: 7px; }
+            .catalog-title h2 { font-size: 21px; }
+            .catalog-title .catalog-chip { display: none; }
+            .catalog-title .catalog-button { padding: 8px; }
+            .catalog-nav { justify-content: space-between; gap: 0; }
+            .catalog-nav button { flex: 1; padding-bottom: 0; font-size: 13px; }
+            .catalog-nav button span { display: none; }
+            .catalog-nav button::after { content: attr(data-short); }
+            .catalog-guide { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 13px; }
+            .catalog-guide h3, .catalog-caption h3 { font-size: 16px; }
+            .catalog-guide .catalog-button { grid-column: 1 / -1; width: 100%; }
+            .catalog-guide-icon { height: 36px; width: 36px; align-self: start; }
+            .catalog-tools { margin: 18px 0 12px; gap: 12px; }
+            .catalog-search { flex-basis: 100%; }
+            .catalog-search input, #catalog-item-filter { font-size: 16px; }
+            .catalog-row { position: relative; padding: 14px 0; }
+            .catalog-row-toggle { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 0; }
+            .catalog-row-name { grid-column: 1; grid-row: 1; }
+            .catalog-detail-label { grid-column: 2; grid-row: 1; justify-self: end; }
+            .catalog-state { grid-column: 1 / -1; grid-row: 2; }
+            .catalog-row-toggle:has(+ .catalog-button) .catalog-state { min-height: 44px; }
+            .catalog-row > .catalog-button { position: absolute; right: 0; bottom: 14px; min-width: 0; min-height: 44px; padding: 8px 10px; }
+            .catalog-details-body { padding: 12px; }
+            .catalog-share-controls input { flex-basis: 100%; }
+        }
+        @container (max-width: 332px) {
+            .catalog-title h2 { font-size: 18px; }
+            .catalog-refresh { font-size: 12px; gap: 3px; }
+            .catalog-filters button { font-size: 12px; gap: 4px; }
+            .catalog-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .catalog-row-name strong { font-size: 14px; }
+        }
         .fund-hero { background: radial-gradient(ellipse at top right, #e0f2ef, transparent 70%), #fff; border-color: #dce9e8; }
         .fund-stat { min-width: 0; padding: 12px 14px; border-radius: 14px; background: #f5f7f7; }
         .fund-progress { height: 7px; overflow: hidden; border-radius: 99px; background: #eaf0ef; }
@@ -1160,7 +1284,7 @@
             .fund-stat:last-child { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; }
         }
     </style>
-    <link rel="stylesheet" href="./workspace.css?v=3">
+    <link rel="stylesheet" href="./workspace.css?v=4">
 </head>
 <body class="min-h-screen flex flex-col antialiased booting">
 
@@ -18866,7 +18990,7 @@
 
         function createCatalogWorkspaceState() {
             return { owner: '', board: null, loading: false, error: '', busy: false, downloadId: '', section: 'cases',
-                filter: 'all', itemId: '', form: null, link: null, message: '', warning: false, expanded: new Set(), deletedItemsOpen: false,
+                filter: 'all', itemId: '', query: '', form: null, link: null, message: '', warning: false, expandedId: '', deletedItemsOpen: false,
                 serviceRetry: new Map(), serviceProgress: '', serviceTargetId: '' };
         }
 
@@ -18882,10 +19006,19 @@
         function drawCatalogWorkspace() {
             const container = document.getElementById('main-view-container');
             if (activeTab === 'catalog' && container && isShapePrintAccount(currentUser)) {
+                const search = document.activeElement?.id === 'catalog-search' ? document.activeElement : null;
+                const focusedCase = document.activeElement?.closest('.catalog-row-toggle')?.closest('[data-catalog-case]')?.dataset.catalogCase;
                 renderCatalogWorkspace(container);
                 enhanceNativeSoftSelects(container);
                 syncDateTimePickerControls(container);
                 renderLucideIcons();
+                const next = search && document.getElementById('catalog-search');
+                if (next) {
+                    next.focus({ preventScroll: true });
+                    next.setSelectionRange(search.selectionStart, search.selectionEnd);
+                } else if (focusedCase) {
+                    catalogCaseToggleFor(focusedCase)?.focus({ preventScroll: true });
+                }
             }
         }
 
@@ -18914,6 +19047,7 @@
                 view.board = board;
                 rememberBoardLoad(view, revision);
                 if (view.itemId && !board.rows.some(row => row.item.id === view.itemId)) view.itemId = '';
+                if (!board.rows.some(row => row.id === view.expandedId)) view.expandedId = '';
                 if ((!board.manager && view.section !== 'service') || (view.section === 'service' && !board.service)) view.section = 'cases';
             } catch (error) {
                 if (catalogWorkspace === view && !error.sessionExpired) view.error = catalogStaffError(error);
@@ -18948,19 +19082,63 @@
 
         function catalogChooseSection(section, targetId = '') {
             const view = catalogWorkspaceForUser();
-            if (view.busy || !view.board || (section === 'service' ? !view.board.service : section !== 'cases' && !view.board.manager)) return;
+            if (view.busy || view.form || !view.board || (section === 'service' ? !view.board.service : section !== 'cases' && !view.board.manager)) return;
             view.section = section;
             view.serviceTargetId = section === 'service' ? targetId : '';
             view.form = view.link = null;
             view.message = '';
             if (section === 'service' && !view.loading) refreshCatalogWorkspace();
             else drawCatalogWorkspace();
+            document.querySelector('.catalog-nav [aria-pressed="true"]')?.focus({ preventScroll: true });
+            document.querySelector('.catalog-masthead')?.scrollIntoView({ block: 'nearest' });
         }
 
-        function catalogChooseFilter(filter) {
-            catalogWorkspaceForUser().filter = filter;
-            drawCatalogWorkspace();
-            document.querySelector('[data-catalog-filter="' + filter + '"]')?.focus({ preventScroll: true });
+        function catalogFilterCases(changes) {
+            const view = catalogWorkspaceForUser();
+            if (!view.board || view.section !== 'cases' || view.form || view.link) return;
+            Object.assign(view, changes);
+            view.expandedId = '';
+            const search = document.getElementById('catalog-search');
+            if (search.value !== view.query) search.value = view.query;
+            if (changes.itemId !== undefined) {
+                const select = document.getElementById('catalog-item-filter');
+                if (select) select.value = view.itemId;
+            }
+            const results = catalogResults(view);
+            document.getElementById('catalog-results').innerHTML = results.html;
+            const guide = document.querySelector('.catalog-guide');
+            guide.querySelector('h3').textContent = results.title;
+            guide.querySelector('p').textContent = results.hint;
+            if (changes.filter && (changes.itemId === undefined || changes.query === '')) {
+                document.querySelector('[data-catalog-filter="' + view.filter + '"]')?.focus({ preventScroll: true });
+            }
+        }
+
+        function catalogCaseToggleFor(id) {
+            if (!id) return;
+            return Array.from(document.querySelectorAll('[data-catalog-case]')).find(el => el.dataset.catalogCase === id)?.querySelector('.catalog-row-toggle');
+        }
+
+        function catalogToggleCase(button) {
+            const view = catalogWorkspaceForUser();
+            const row = button.closest('[data-catalog-case]');
+            const id = row.dataset.catalogCase;
+            const current = view.board.rows.find(entry => entry.id === id);
+            if (!current) return;
+            const opening = view.expandedId !== id;
+            const list = row.closest('#catalog-results');
+            const previous = list.querySelector('.catalog-row-toggle[aria-expanded="true"]');
+            if (previous) {
+                previous.setAttribute('aria-expanded', 'false');
+                previous.closest('[data-catalog-case]').querySelector('.catalog-detail').replaceChildren();
+            }
+            view.expandedId = opening ? id : '';
+            if (opening) {
+                row.querySelector('.catalog-detail').innerHTML = catalogCaseDetails(current, view);
+                row.querySelector('.catalog-row-toggle').setAttribute('aria-expanded', 'true');
+                row.querySelector('.catalog-row').scrollIntoView({ block: 'nearest' });
+            }
+            row.querySelector('.catalog-row-toggle').focus({ preventScroll: true });
         }
 
         function openCatalogEditor(kind, id) {
@@ -18991,7 +19169,7 @@
                 if (!record || (kind === 'purge-item' && (!record.purgeCounts || record.hasServiceHistory))) return;
             } else if (kind === 'assign') {
                 record = row;
-                values = { itemId: row?.item.id || id || data.items[0]?.id || '', reviewerId: row?.reviewerId || '', groupIds: [] };
+                values = { itemId: row?.item.id || id || view.itemId || data.items[0]?.id || '', reviewerId: row?.reviewerId || '', groupIds: [] };
             } else if (kind === 'review') {
                 if (!row?.canReview) return;
                 record = row;
@@ -18999,7 +19177,7 @@
             } else if (kind === 'service-create') {
                 if (!row?.canCreateService) return;
                 record = row;
-                view.expanded.add(row.id);
+                view.expandedId = row.id;
                 values = { ownerId: 'open', brief: '', dueAt: catalogTaipeiInput(Date.now() + 7 * 86400000), publishProgress: false };
             } else if (['service-assign', 'service-upload', 'service-review'].includes(kind)) {
                 record = data.service?.cases.find(order => order.id === id);
@@ -19019,18 +19197,21 @@
             view.link = null;
             view.message = '';
             drawCatalogWorkspace();
-            const editor = document.getElementById('catalog-editor');
-            editor?.scrollIntoView({ block: 'nearest' });
-            editor?.querySelector('h3')?.focus({ preventScroll: true });
+            document.querySelector('.catalog-masthead')?.scrollIntoView({ block: 'start' });
+            document.querySelector('#catalog-editor h3')?.focus({ preventScroll: true });
         }
 
         function closeCatalogEditor() {
             const view = catalogWorkspaceForUser();
             if (view.busy) return;
+            const targetId = view.link?.targetId || view.form?.id;
             if (document.getElementById('catalog-due-picker')) closeDateTimePicker();
             view.form = view.link = null;
             view.message = '';
             drawCatalogWorkspace();
+            const previous = catalogCaseToggleFor(targetId) || document.querySelector('.catalog-nav [aria-pressed="true"]');
+            previous?.focus({ preventScroll: true });
+            previous?.scrollIntoView({ block: 'nearest' });
         }
 
         function newCatalogRequestId() {
@@ -19262,7 +19443,9 @@
                     ${catalogField('審核人', catalogSelect('reviewerId', names, values.reviewerId, 'catalog-reviewer', '選擇形印組帳號'))}`;
             } else if (kind === 'review') {
                 title = '審核繳交資料';
-                fields = `<p class="text-sm catalog-muted">第 ${escapeHtml(record.group.number)} 組｜${escapeHtml(record.item.title)}・第 ${record.versions[0].version} 版。意見會顯示在小組的專屬頁。</p>
+                fields = `<p class="catalog-break text-sm font-semibold">第 ${escapeHtml(record.group.number)} 組｜${escapeHtml(catalogRosterName(record.group))} ・ ${escapeHtml(record.item.title)}</p>
+                    ${catalogVersionsMarkup(record, view)}
+                    <p class="text-sm catalog-muted">審核第 ${record.versions[0].version} 版，意見會顯示在小組的專屬頁。</p>
                     ${catalogField('審核意見（退回時必填）', `<textarea class="catalog-input" name="note" maxlength="2000" rows="3" placeholder="請寫明要修改或補上的資料" oninput="catalogDraftChange(this)">${escapeHtml(values.note || '')}</textarea>`)}
                     ${catalogField('退回時的補件期限', catalogSelect('correctionDays', [3, 7, 14].map(days => ({ id: String(days), name: '退回後 ' + days + ' 天' })), values.correctionDays))}`;
                 buttons = '<button type="submit" name="decision" value="returned" class="catalog-button">退回補件</button><button type="submit" name="decision" value="approved" class="catalog-button catalog-button-primary">通過</button>';
@@ -19299,25 +19482,121 @@
                     <label class="flex gap-2 text-sm font-semibold"><input type="checkbox" name="confirm" required ${values.confirm ? 'checked' : ''} onchange="catalogDraftChange(this)">我已確認這次切換的影響</label>`;
             }
             return `<section id="catalog-editor" class="catalog-surface border-[#CFE1FA]"><h3 class="mb-4 text-lg font-bold" tabindex="-1">${title}</h3>
-                <form onsubmit="submitCatalogEditor(event)" aria-busy="${view.busy}"><fieldset ${view.busy ? 'disabled' : ''} class="min-w-0 space-y-3">${fields}
+                <form onsubmit="submitCatalogEditor(event)" aria-busy="${view.busy || view.loading}"><fieldset ${view.busy || view.loading ? 'disabled' : ''} class="min-w-0 space-y-3">${fields}
                     <div class="flex flex-wrap justify-end gap-2">${catalogButton('取消', 'closeCatalogEditor()')}
                         ${buttons || `<button type="submit" class="catalog-button catalog-button-primary">${kind === 'mode' ? '確認切換' : '儲存'}</button>`}</div>
                 </fieldset></form></section>`;
         }
 
+        // A group with no working link still needs help from the team, not an upload reminder.
+        function catalogCaseStep(row) {
+            const due = row.status === 'returned' ? row.versions[0]?.correctionDueAt : row.item.dueAt;
+            const closed = ['waiting', 'returned'].includes(row.status) && Date.parse(due) <= Date.now();
+            const needsLink = !closed && row.status === 'waiting' && row.linkStatus !== 'active';
+            const key = closed ? 'closed' : needsLink ? 'link' : row.status;
+            const label = closed ? (row.status === 'returned' ? '補件已截止' : '已截止')
+                : needsLink ? row.linkStatus === 'expired' ? '連結已過期' : '未建立連結' : catalogStatusLabel(key);
+            return { key, label, due, closed };
+        }
+
+        function catalogSetupStep(view) {
+            const { board, busy, loading } = view;
+            const action = (label, kind) => catalogButton(label, "openCatalogEditor('" + kind + "')", true, busy || loading);
+            if (!board.manager) return { title: '尚未指派收件工作', hint: '組長分配小組後，這裡會顯示你負責的收件。' };
+            if (!board.groups.length) return { title: '先建立小組名冊', hint: '填寫組別、組員姓名與指導老師。', action: action('新增小組', 'group') };
+            if (!board.items.length) return { title: '接著設定收件內容', hint: '選擇要收文字或附件，並設定截止時間。', action: action('建立收件項目', 'item') };
+            return { title: '分配小組給審核人', hint: '負責人就能建立連結，讓小組開始上傳。', action: action('分配審核', 'assign') };
+        }
+
+        function catalogNextStep(matches, manager) {
+            if (!matches.length) return ['沒有符合的收件', '試試其他關鍵字，或清除篩選條件。'];
+            const count = selected => new Set(selected.map(({ row }) => row.group.id)).size + ' 組';
+            const review = matches.filter(({ row }) => row.canReview);
+            if (review.length) return [count(review) + '等你審核', '點「開始審核」查看資料，再通過或退回補件。'];
+            if (manager && matches.some(({ row }) => !row.reviewerAvailable)) {
+                return ['有小組需要重新分配', '點「改派審核人」指定新的負責人。'];
+            }
+            const missing = matches.filter(({ row, step }) => row.canShare && ['link', 'returned'].includes(step.key) && row.linkStatus !== 'active');
+            if (missing.length) return [count(missing) + '待建立連結', '建立上傳連結後，請將連結傳給該組。'];
+            if (matches.every(({ step }) => step.key === 'approved')) return ['已通過審核', '展開小組可查看繳交紀錄與審核意見。'];
+            if (matches.some(({ step }) => step.closed)) return ['有小組已過截止時間', '請核對收件或補件期限。'];
+            if (matches.some(({ step }) => step.key === 'pending')) return ['等待負責人審核', '只有被指派的審核人能通過或退回資料。'];
+            if (matches.some(({ step }) => step.key === 'returned')) return ['等待小組補件', '可複製原連結提醒小組在期限內補交。'];
+            return ['等待小組上傳', '確認已將連結傳給各組，收到資料後就能開始審核。'];
+        }
+
+        function catalogInboxMarkup(view) {
+            const { board, query, itemId } = view;
+            const items = Array.from(new Map(board.rows.map(row => [row.item.id, row.item])).values());
+            const { title, hint, action, html } = board.rows.length ? catalogResults(view) : catalogSetupStep(view);
+            return `<section class="catalog-inbox" aria-label="收件進度">
+                <div class="catalog-guide">
+                    <span class="catalog-guide-icon"><i data-lucide="list-checks" aria-hidden="true"></i></span>
+                    <div><h3>${title}</h3><p>${hint}</p></div>${action || ''}
+                </div>
+                ${board.rows.length ? `<div class="catalog-tools">
+                    <div class="catalog-caption">
+                        ${!board.manager ? '<h3>我負責的小組</h3>' : ''}
+                        ${items.length === 1 ? `<h3 class="catalog-break">${escapeHtml(items[0].title)}</h3>
+                            <p>收件截止 ${catalogDateLabel(items[0].dueAt)}</p>` :
+                        `<select id="catalog-item-filter" aria-label="篩選收件項目" data-soft-select-mode="native" onchange="catalogFilterCases({itemId:this.value, filter:'all'})">
+                            <option value="">全部收件項目</option>${items.map(item => `<option value="${escapeHtml(item.id)}" ${itemId === item.id ? 'selected' : ''}>${escapeHtml(item.title)}</option>`).join('')}
+                        </select>`}
+                    </div>
+                    <label class="catalog-search">
+                        <i data-lucide="search" aria-hidden="true"></i>
+                        <input type="search" id="catalog-search" placeholder="搜尋組別、姓名、老師" aria-label="搜尋組別、姓名、老師或負責人" value="${escapeHtml(query)}"
+                            oninput="if (!event.isComposing) catalogFilterCases({query:this.value})" oncompositionend="catalogFilterCases({query:this.value})">
+                    </label>
+                </div>
+                <div id="catalog-results">${html}</div>` : ''}
+            </section>`;
+        }
+
+        function catalogResults(view) {
+            const { board, filter, itemId, query } = view;
+            const term = query.trim().toLocaleLowerCase();
+            const entries = board.rows.filter(({ group, item, reviewerName }) => (!itemId || item.id === itemId)
+                && (!term || ['第 ' + group.number + ' 組', catalogRosterName(group), group.advisor, reviewerName, item.title]
+                    .some(value => String(value || '').toLocaleLowerCase().includes(term))))
+                .map(row => ({ row, step: catalogCaseStep(row) }));
+            const filters = [['all', '全部'], ['link', '未建立連結'], ['waiting', '待上傳'], ['pending', '待審核'], ['returned', '待補件'], ['approved', '已通過']];
+            if (filter === 'closed' || entries.some(entry => entry.step.closed)) filters.push(['closed', '已截止']);
+            const rank = ({ row, step }) => row.canReview ? 0 : !row.reviewerAvailable ? 1 : step.key === 'link' ? 2 : row.status === 'approved' ? 4 : 3;
+            const matches = entries.filter(entry => filter === 'all' || entry.step.key === filter)
+                .sort((a, b) => rank(a) - rank(b) || a.row.group.number.localeCompare(b.row.group.number, 'zh-TW', { numeric: true }));
+            const multi = board.rows.some(row => row.item.id !== board.rows[0].item.id);
+            const [title, hint] = catalogNextStep(matches, board.manager);
+            const html = `<div class="catalog-filters" role="group" aria-label="依收件狀態篩選">
+                ${filters.map(([key, label]) => `<button type="button" data-catalog-filter="${key}" aria-pressed="${filter === key}" onclick="catalogFilterCases({filter:'${key}'})">
+                    ${label}<span>${key === 'all' ? entries.length : entries.filter(entry => entry.step.key === key).length}</span></button>`).join('')}
+            </div>
+            <p role="status" class="sr-only">顯示 ${matches.length} 筆收件</p>
+            ${matches.length ? `<div class="catalog-rows">${matches.map(({ row, step }) => catalogCaseMarkup(row, view, step, multi)).join('')}</div>`
+                : `<div class="catalog-empty"><button type="button" onclick="catalogFilterCases({query:'',itemId:'',filter:'all'})">清除篩選</button></div>`}`;
+            return { title, hint, html };
+        }
+
         function renderCatalogWorkspace(container) {
             const view = catalogWorkspaceForUser();
             const board = view.board;
-            const rows = board?.rows || [];
-            const labels = { cases: '收件進度', groups: '小組名冊', items: '收件項目', settings: '開放設定' };
-            const sections = board?.manager ? labels : { cases: labels.cases };
+            const sections = { cases: '收件進度' };
+            if (board?.manager) Object.assign(sections, { groups: '小組名冊', items: '收件項目' });
             if (board?.service) sections.service = '專刊代做';
-            const filters = [['all', '全部'], ['pending', '待審核'], ['waiting', '待上傳'], ['returned', '待補件'], ['approved', '已通過']];
-            const cases = rows.filter(row => (view.filter === 'all' || row.status === view.filter) && (!view.itemId || row.item.id === view.itemId))
-                .sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || a.group.number.localeCompare(b.group.number, 'zh-TW', { numeric: true }));
+            if (board?.manager) sections.settings = '開放設定';
+            const shortNames = { cases: '進度', groups: '名冊', items: '項目', service: '代做', settings: '設定' };
             let content = '';
-            if (!board) content = `<div class="catalog-surface text-sm catalog-muted">${view.error ? '請重新載入清單。' : '正在準備專刊收件清單…'}</div>`;
-            else if (view.section === 'service' && board.service) {
+            if (!board) content = `<div class="catalog-surface text-sm catalog-muted" role="status">${view.error ? '請重新載入清單。' : '正在準備專刊收件清單…'}</div>`;
+            else if (view.form) content = catalogEditorMarkup(view);
+            else if (view.link) {
+                content = `<section id="catalog-link-panel" class="catalog-surface">
+                    <h3 tabindex="-1" class="text-lg font-bold">第 ${escapeHtml(view.link.number)} 組的專屬連結</h3>
+                    <p class="catalog-break text-sm catalog-muted">${escapeHtml(view.link.title)} ・ ${escapeHtml(view.link.name)}</p>
+                    <div class="catalog-share-controls">
+                        <input id="catalog-share-url" class="catalog-input text-xs" aria-label="專屬上傳連結" readonly value="${escapeHtml(view.link.url)}" onclick="this.select()">
+                        ${catalogButton('複製連結', 'copyCatalogShareLink()', true)}${catalogButton('關閉', 'closeCatalogEditor()')}
+                    </div></section>`;
+            } else if (view.section === 'service' && board.service) {
                 const service = board.service;
                 const orders = view.serviceTargetId ? service.cases.filter(order => order.targetId === view.serviceTargetId) : service.cases;
                 content = `<section class="catalog-surface space-y-3">
@@ -19356,30 +19635,27 @@
                     <h3 class="text-lg font-bold">工作台開放對象</h3><p class="max-w-xl text-sm catalog-muted">${internal ? '其他畢製小組只能使用各自的上傳連結，無法登入工作台。' : '試跑期間舊帳號仍可登入。建議先選兩個小組，測一次通過、一次退回補件，再切換為形印組專用。'}</p>
                     ${catalogButton(internal ? '恢復試跑模式' : '切換為形印組專用', "openCatalogEditor('mode')", !internal, view.busy)}</section>`;
             } else {
-                const items = Array.from(new Map(rows.map(row => [row.item.id, row.item])).values());
-                content = `<section class="catalog-surface space-y-3"><div class="flex flex-wrap items-start justify-between gap-3"><div>
-                    <h3 class="text-lg font-bold">${board.manager ? '所有小組收件' : '我負責的小組'}</h3>
-                    <p class="text-sm catalog-muted">${board.manager ? '分配後，由負責人分享專屬連結並審核。' : '先提供連結，待小組繳交後，從這裡開啟資料審核。'}</p></div>
-                    ${board.manager ? catalogButton('分配審核', "openCatalogEditor('assign')", true, view.busy || !board.groups.length || !board.items.length) : ''}</div>
-                    <div class="catalog-summary-grid">${filters.slice(1).map(([key, label]) =>
-                        `<button type="button" class="rounded-xl border border-[#E4E8EE] bg-[#F7F9FC] p-2.5 text-left disabled:opacity-50" ${view.busy ? 'disabled' : ''} data-catalog-filter="${key}" aria-pressed="${view.filter === key}" onclick="catalogChooseFilter('${key}')"><strong class="block text-xl text-[#005DBB]">${rows.filter(row => row.status === key).length}</strong><span class="text-xs font-semibold catalog-muted">${label}${key === 'pending' && !board.manager ? '給我' : ''}</span></button>`).join('')}</div>
-                    <div class="flex flex-wrap items-center gap-2">${view.filter !== 'all' ? catalogButton('顯示全部狀態', "catalogChooseFilter('all')", false, view.busy) : ''}${items.length > 1 ? `<label class="flex min-w-0 items-center gap-2 text-xs font-bold">收件項目<select class="catalog-input" onchange="catalogWorkspace.itemId = this.value; drawCatalogWorkspace()" ${view.busy ? 'disabled' : ''}><option value="">全部項目</option>${items.map(item => `<option value="${escapeHtml(item.id)}" ${view.itemId === item.id ? 'selected' : ''}>${escapeHtml(item.title)}</option>`).join('')}</select></label>` : ''}</div>
-                    ${cases.length ? cases.map(row => catalogCaseMarkup(row, view)).join('') : `<p class="py-3 text-sm catalog-muted">${rows.length ? '沒有符合目前篩選的收件。' : board.manager ? '先建立小組名冊和收件項目，再分配審核人。' : '還沒有分配給你的小組。'}</p>`}
-                </section>`;
+                content = catalogInboxMarkup(view);
             }
-            const share = view.link ? `<section id="catalog-link-panel" class="catalog-surface"><h3 class="font-bold">第 ${escapeHtml(view.link.number)} 組的專屬連結</h3><p class="my-2 text-sm catalog-muted">只傳給該小組。連結無需登入工作台。</p>
-                <div class="flex flex-wrap gap-2"><input id="catalog-share-url" class="catalog-input max-w-md text-xs" aria-label="專屬上傳連結" readonly value="${escapeHtml(view.link.url)}" onclick="this.select()">
-                ${catalogButton('複製連結', 'copyCatalogShareLink()', true)}${catalogButton('關閉', 'closeCatalogEditor()')}</div></section>` : '';
-            container.innerHTML = `<div class="catalog-board space-y-4" data-catalog-workspace><section class="catalog-hero">
-                    <div class="flex flex-wrap items-start justify-between gap-3"><div>
-                    <div class="flex flex-wrap gap-2"><span class="catalog-chip"><i data-lucide="book-open-check" class="mr-1 h-4 w-4 text-[#0066CC]" aria-hidden="true"></i>116級 畢業製作</span>
-                    ${board?.manager ? `<span class="catalog-chip">${workspaceAccessPolicy.workspaceInternalOnly ? '形印組專用' : '試跑模式'}</span>` : ''}</div>
-                    <h2 class="mt-2 text-2xl font-bold tracking-tight">專刊收件</h2><p class="mt-1 text-sm catalog-muted">收件、分工與補件集中在這裡。外組只使用自己的上傳頁。</p></div>
-                    ${catalogButton(view.loading ? '更新中…' : '重新整理', 'refreshCatalogWorkspace()', false, view.loading || view.busy)}</div>
-                    ${board?.manager || board?.service ? `<nav aria-label="專刊功能" class="mt-4 flex flex-wrap gap-2">${Object.entries(sections).map(([key, label]) => `<button type="button" class="catalog-button" ${view.busy ? 'disabled' : ''} aria-pressed="${view.section === key}" onclick="catalogChooseSection('${key}')">${label}</button>`).join('')}</nav>` : ''}
-                </section>
-                ${view.error || view.message || view.busy ? `<p id="catalog-feedback" class="catalog-surface text-sm ${view.error || view.warning ? 'text-[#984600]' : 'text-[#0054A9]'}" role="status" aria-live="polite">${escapeHtml(view.busy ? view.serviceProgress || '正在確認雲端結果…' : view.error || view.message)}</p>` : ''}
-                ${catalogEditorMarkup(view)}${share}${content}</div>`;
+            const focused = view.form || view.link;
+            const assigning = board?.manager && view.section === 'cases' && board.rows.length && board.groups.length && board.items.length;
+            container.innerHTML = `<div class="catalog-board" data-catalog-workspace>
+                <header class="catalog-masthead">
+                    <div class="catalog-title">
+                        <h2>專刊收件</h2>
+                        ${board?.manager && !workspaceAccessPolicy.workspaceInternalOnly ? '<span class="catalog-chip">試跑模式</span>' : ''}
+                        ${!focused ? `<button type="button" class="catalog-refresh" onclick="refreshCatalogWorkspace()" ${view.loading || view.busy ? 'disabled' : ''}>
+                            <i data-lucide="refresh-cw" aria-hidden="true"></i>${view.loading ? '更新中…' : '重新整理'}</button>
+                            ${assigning ? catalogButton('分配審核', "openCatalogEditor('assign')", false, view.loading || view.busy) : ''}`
+                            : `<button type="button" class="catalog-refresh" onclick="closeCatalogEditor()" ${view.busy ? 'disabled' : ''}>
+                                <i data-lucide="arrow-left" aria-hidden="true"></i>返回${sections[view.section] || sections.cases}</button>`}
+                    </div>
+                    ${!focused && (board?.manager || board?.service) ? `<nav aria-label="專刊功能" class="catalog-nav">
+                        ${Object.entries(sections).map(([key, label]) => `<button type="button" aria-label="${label}" data-short="${shortNames[key]}" ${view.busy ? 'disabled' : ''} aria-pressed="${view.section === key}" onclick="catalogChooseSection('${key}')"><span>${label}</span></button>`).join('')}
+                    </nav>` : ''}
+                </header>
+                ${view.error || view.message || view.busy ? `<p id="catalog-feedback" class="text-sm ${view.error || view.warning ? 'text-[#984600]' : 'text-[#0054A9]'}" role="status" aria-live="polite">${escapeHtml(view.busy ? view.serviceProgress || '正在確認雲端結果…' : view.error || view.message)}</p>` : ''}
+                ${content}</div>`;
         }
 
         function catalogAttachments(record) {
@@ -19419,28 +19695,73 @@
                 </article>`;
         }
 
-        function catalogCaseMarkup(row, view) {
+        function catalogCaseAction(row, view, step) {
             const id = escapeInlineJsString(row.id);
-            return `<details class="rounded-2xl border border-[#E4E8EE] bg-white" data-catalog-case="${escapeHtml(row.id)}" ${view.expanded.has(row.id) ? 'open' : ''} ontoggle="if(this.open) catalogWorkspace.expanded.add(this.dataset.catalogCase); else catalogWorkspace.expanded.delete(this.dataset.catalogCase)">
-                <summary class="catalog-case-summary flex cursor-pointer flex-wrap items-center justify-between gap-2 rounded-2xl p-3.5">
-                    <div class="min-w-0"><h4 class="catalog-break font-semibold">第 ${escapeHtml(row.group.number)} 組｜${escapeHtml(catalogRosterName(row.group))}</h4><p class="catalog-break text-sm catalog-muted">${escapeHtml(row.item.title)} ・ ${escapeHtml(row.reviewerName || '無可用審核人')}</p></div>
-                    <div class="ml-auto flex flex-wrap items-center gap-2"><span class="catalog-chip" data-catalog-status="${escapeHtml(row.status)}">${catalogStatusLabel(row.status)}</span>${row.serviceStatus ? `<span class="catalog-chip">代做：${catalogServiceStatus(row.serviceStatus)}</span>` : ''}<i data-lucide="chevron-down" class="catalog-case-chevron h-4 w-4 text-[#626975]" aria-hidden="true"></i></div>
-                </summary>
-                <div class="space-y-3 border-t border-[#E4E8EE] p-3.5">
-                    <div class="flex flex-wrap items-center gap-2 text-sm catalog-muted"><span>${row.linkStatus === 'active' ? '連結使用中' : row.linkStatus === 'expired' ? '連結已過期' : '尚未開放連結'}</span><span>・</span><span>截止 ${catalogDateLabel(row.item.dueAt)}</span></div>
-                    <p class="catalog-break text-sm catalog-muted">${Number(row.group.memberCount) === 2 ? '組長與組員' : '組員'}：${escapeHtml(catalogRosterName(row.group))} ・ 指導老師：${escapeHtml(row.group.advisor)}</p>
-                    ${row.item.uploadMode === 'drive' && row.linkStatus === 'active' && row.canShare ? `<p class="catalog-break text-sm catalog-muted">${row.driveEmail ? 'Google Drive：' + escapeHtml(row.driveEmail) : '此組只用網站上傳'}</p>` : ''}
-                    ${row.reviewerAvailable ? '' : '<p class="text-sm text-[#984600]">目前沒有可審核的負責人，請由組長改派。</p>'}
-                    <div class="flex flex-wrap gap-2">
-                        ${row.canReview ? catalogButton('開始審核', "openCatalogEditor('review','" + id + "')", true, view.busy) : ''}
-                        ${row.canShare ? catalogButton(row.linkStatus === 'active' ? '複製上傳連結' : '建立上傳連結', "changeCatalogLink('copy','" + id + "')", !row.canReview, view.busy) : ''}
-                        ${row.linkStatus === 'active' && row.canShare ? catalogButton('換發連結', "changeCatalogLink('rotate','" + id + "')", false, view.busy) : ''}
-                        ${row.linkStatus !== 'inactive' && (row.canShare || view.board.manager) ? catalogButton('停用連結', "changeCatalogLink('revoke','" + id + "')", false, view.busy) : ''}
-                        ${view.board.manager ? catalogButton('改派', "openCatalogEditor('assign','" + id + "')", false, view.busy) : ''}
-                        ${row.canCreateService ? catalogButton('建立代做案件', "openCatalogEditor('service-create','" + id + "')", false, view.busy) : ''}
-                        ${view.board.service?.cases.some(order => order.targetId === row.id) ? catalogButton('查看代做案件', "catalogChooseSection('service','" + id + "')", false, view.busy) : ''}
-                    </div>
-                    ${row.versions.length ? row.versions.map((version, index) => `<details class="rounded-xl bg-[#F6F8FB] px-3 py-2.5" ${index === 0 ? 'open' : ''}>
+            const disabled = view.busy || view.loading;
+            if (!row.reviewerAvailable && view.board.manager) return catalogButton('改派審核人', "openCatalogEditor('assign','" + id + "')", true, disabled);
+            if (row.canReview) return catalogButton('開始審核', "openCatalogEditor('review','" + id + "')", true, disabled);
+            if (row.canShare && !step.closed && ['waiting', 'returned'].includes(row.status)) {
+                const active = row.linkStatus === 'active';
+                return catalogButton(active ? '複製上傳連結' : '建立上傳連結', "changeCatalogLink('copy','" + id + "')", !active, disabled);
+            }
+            return '';
+        }
+
+        function catalogCaseMarkup(row, view, step, multi) {
+            const open = view.expandedId === row.id;
+            const detailId = 'catalog-detail-' + escapeHtml(row.id);
+            const group = '第 ' + row.group.number + ' 組｜' + catalogRosterName(row.group);
+            const meta = [
+                multi && !view.itemId ? row.item.title : '',
+                !row.reviewerAvailable ? '請組長改派' : view.board.manager ? '審核人：' + row.reviewerName : '',
+                row.status === 'returned' ? '補件至 ' + catalogDateLabel(step.due) : multi ? '截止 ' + catalogDateLabel(step.due) : ''
+            ].filter(Boolean).join(' · ');
+            const action = catalogCaseAction(row, view, step);
+            return `<article data-catalog-case="${escapeHtml(row.id)}">
+                <div class="catalog-row">
+                    <button type="button" class="catalog-row-toggle" aria-expanded="${open}" aria-controls="${detailId}" onclick="catalogToggleCase(this)">
+                        <span class="catalog-row-name"><strong>${escapeHtml(group)}</strong>${meta ? `<span>${escapeHtml(meta)}</span>` : ''}</span>
+                        <span class="catalog-state" data-catalog-status="${escapeHtml(step.key)}">${step.label}</span>
+                        <span class="catalog-detail-label">${action ? '明細' : '查看資料'}</span>
+                    </button>
+                    ${action}
+                </div>
+                <div class="catalog-detail" id="${detailId}">${open ? catalogCaseDetails(row, view) : ''}</div>
+            </article>`;
+        }
+
+        function catalogCaseDetails(row, view) {
+            const id = escapeInlineJsString(row.id);
+            const disabled = view.busy || view.loading;
+            const step = catalogCaseStep(row);
+            const active = row.linkStatus === 'active';
+            const manager = view.board.manager;
+            const showLink = row.canShare && (row.status === 'approved' || row.status === 'pending' || step.closed);
+            const hasService = view.board.service?.cases.some(order => order.targetId === row.id);
+            return `<div class="catalog-details-body">
+                <div class="catalog-facts">
+                    <span>指導老師：${escapeHtml(row.group.advisor)}</span>
+                    <span>${catalogFormatLabel(row.item.format)}</span>
+                    <span>${active ? '連結使用中' : row.linkStatus === 'expired' ? '連結已過期' : '尚未開放連結'}</span>
+                    ${row.item.uploadMode === 'drive' && active && row.canShare ? `<span>${row.driveEmail ? 'Google Drive：' + escapeHtml(row.driveEmail) : '僅網站上傳'}</span>` : ''}
+                    ${row.serviceStatus ? `<span>代做：${catalogServiceStatus(row.serviceStatus)}</span>` : ''}
+                </div>
+                ${row.item.requirements ? `<details class="catalog-requirements"><summary>繳交規格</summary><p class="catalog-break whitespace-pre-wrap">${escapeHtml(row.item.requirements)}</p></details>` : ''}
+                ${catalogVersionsMarkup(row, view)}
+                <div class="catalog-extra">
+                    ${showLink ? catalogButton(active ? '複製上傳連結' : '建立查詢連結', "changeCatalogLink('copy','" + id + "')", false, disabled) : ''}
+                    ${active && row.canShare ? catalogButton('換發連結', "changeCatalogLink('rotate','" + id + "')", false, disabled) : ''}
+                    ${row.linkStatus !== 'inactive' && (row.canShare || manager) ? catalogButton('停用連結', "changeCatalogLink('revoke','" + id + "')", false, disabled) : ''}
+                    ${manager && row.reviewerAvailable ? catalogButton('改派審核人', "openCatalogEditor('assign','" + id + "')", false, disabled) : ''}
+                    ${manager && step.closed && row.status === 'waiting' ? catalogButton('調整項目期限', "openCatalogEditor('item','" + escapeInlineJsString(row.item.id) + "')", false, disabled) : ''}
+                    ${row.canCreateService ? catalogButton('建立代做案件', "openCatalogEditor('service-create','" + id + "')", false, disabled) : ''}
+                    ${hasService ? catalogButton('查看代做案件', "catalogChooseSection('service','" + id + "')", false, disabled) : ''}
+                </div>
+            </div>`;
+        }
+
+        function catalogVersionsMarkup(row, view) {
+            return row.versions.map((version, index) => `<details class="rounded-xl bg-[#F6F8FB] px-3 py-2.5" ${index === 0 ? 'open' : ''}>
                         <summary class="cursor-pointer text-sm font-semibold">第 ${version.version} 版 ・ ${catalogStatusLabel(version.status)} ・ ${catalogDateLabel(version.submittedAt)}</summary>
                         <div class="space-y-2 pt-2 text-sm">
                             ${version.textAnswers?.length ? `<dl class="divide-y divide-[#E4E8EE] rounded-xl border border-[#E4E8EE] bg-white">
@@ -19453,8 +19774,7 @@
                             ${version.reviewedAt ? `<p class="catalog-break catalog-muted">審核：${escapeHtml(version.reviewerName || '形印組')} ・ ${catalogDateLabel(version.reviewedAt)}${version.correctionDueAt ? ' ・ 補件至 ' + catalogDateLabel(version.correctionDueAt) : ''}</p>
                                 ${version.note ? `<p class="catalog-break whitespace-pre-wrap">${escapeHtml(version.note)}</p>` : ''}
                                 ${version.mailStatus === 'sent' ? '<p class="catalog-muted">已寄送審核結果通知</p>' : '<p class="text-[#984600]">未確認通知已寄出，可複製連結手動通知。</p>'}` : ''}
-                        </div></details>`).join('') : '<p class="text-sm catalog-muted">小組尚未上傳。</p>'}
-                </div></details>`;
+                        </div></details>`).join('');
         }
 
         async function catalogWrite(action, payload, success) {
@@ -19486,6 +19806,9 @@
                     view.serviceProgress = '';
                     if (refresh) await refreshCatalogWorkspace();
                     else drawCatalogWorkspace();
+                    if (view === catalogWorkspace && activeTab === 'catalog') {
+                        document.getElementById('catalog-feedback')?.scrollIntoView({ block: 'nearest' });
+                    }
                 }
             }
         }
@@ -19635,7 +19958,12 @@
                     : data.submission.mailStatus === 'no-email' ? '審核已儲存；名冊未登記信箱，請複製專屬連結通知小組。'
                     : '審核已儲存，通知信未確認寄出。請複製連結手動通知。'
                     : '已更新工作台開放對象，沒有刪除任何帳號或資料。';
-                if (kind === 'assign' || kind === 'review') { view.section = 'cases'; view.filter = 'all'; }
+                if (kind === 'assign') {
+                    view.section = 'cases';
+                    view.filter = 'all';
+                    view.itemId = values.itemId;
+                    view.query = '';
+                }
                 if (kind === 'mode') {
                     captureWorkspaceAccessPolicy(data);
                     refreshRegistrationOptions({ force: true });
@@ -19770,14 +20098,14 @@
                 }
                 if (!/^https:\/\/[^\s]+\/catalog-upload\.html#PCT_[A-Za-z0-9._-]+$/.test(String(data.url || ''))) throw new Error('未取得有效的專屬連結。');
                 view.form = null;
-                view.link = { number: row.group.number, url: data.url };
+                view.link = { targetId: row.id, number: row.group.number, name: catalogRosterName(row.group), title: row.item.title, url: data.url };
                 try {
                     await navigator.clipboard.writeText(data.url);
                     view.message = '已複製上傳連結。請只傳給第 ' + row.group.number + ' 組。';
                 } catch (error) {
                     view.message = '連結已備妥。請按下方「複製連結」或手動選取。';
                 }
-            }).then(function() { document.getElementById('catalog-link-panel')?.scrollIntoView({ block: 'nearest' }); });
+            }).then(function() { document.querySelector('#catalog-link-panel h3')?.focus(); });
         }
 
         async function copyCatalogShareLink() {
