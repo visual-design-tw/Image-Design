@@ -8,8 +8,8 @@
     <meta name="robots" content="noindex, nofollow">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
     <title>專刊收件｜116級 畢業製作</title>
-    <link rel="stylesheet" href="./catalog-upload.css?v=catalog-service-1">
-    <script defer src="./catalog-upload.js?v=catalog-service-choice-2"></script>
+    <link rel="stylesheet" href="./catalog-upload.css?v=catalog-drive-1">
+    <script defer src="./catalog-upload.js?v=catalog-drive-1"></script>
 </head>
 <body>
     <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -42,7 +42,7 @@
                     <p id="group-label" class="group-label"></p>
                 </div>
                 <h1 id="intake-title">專刊收件</h1>
-                <p id="project-label" class="brief-caption">小組專屬的繳交頁面，不需登入。</p>
+                <p id="project-label" class="brief-caption">小組專屬的繳交頁面，不需登入工作台。</p>
             </div>
             <dl id="brief-facts" class="brief-facts" hidden>
                 <div id="deadline-fact" class="fact">
@@ -130,6 +130,16 @@
             <section id="screen-edit" class="screen" aria-labelledby="edit-title" hidden>
                 <div class="screen-heading"><h2 id="edit-title" tabindex="-1">填寫繳交資料</h2><p id="edit-instructions" class="quiet"></p></div>
                 <form id="details-form" class="flow" novalidate>
+                    <div class="field-stack" id="drive-fields" hidden>
+                        <h3>小組專屬資料夾</h3>
+                        <div class="file-picker drive-picker">
+                            <span class="file-icon"><svg class="icon" aria-hidden="true"><use href="#icon-upload"/></svg></span>
+                            <p class="file-selection" id="drive-status" role="status"></p>
+                            <a class="file-button" id="drive-open" target="_blank" rel="noopener noreferrer" hidden>開啟 Google Drive</a>
+                            <button type="button" id="drive-retry" data-lock hidden>重新連線</button>
+                        </div>
+                        <p class="quiet file-hint" id="drive-hint"></p>
+                    </div>
                     <div class="text-fields" id="text-fields" hidden></div>
                     <div class="field-stack" id="file-fields">
                         <h3>附件</h3>
@@ -141,9 +151,10 @@
                         </div>
                         <p class="quiet file-hint" id="file-hint">支援 AI、PDF、PSD、INDD、JPG、PNG、TIFF、ZIP，最多 100 MB。多份檔案請先打包成一個 ZIP。</p>
                     </div>
+                    <button type="button" id="switch-upload" data-lock hidden>改用網站上傳</button>
                     <div class="actions">
                         <button type="button" id="back-to-overview" class="secondary" data-lock>返回規格</button>
-                        <button type="submit" class="primary" data-lock>下一步：確認內容</button>
+                        <button type="submit" id="confirm-inputs" class="primary" data-lock>下一步：確認內容</button>
                     </div>
                 </form>
             </section>

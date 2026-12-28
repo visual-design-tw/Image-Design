@@ -334,6 +334,12 @@ input.code { min-width: 10ch; margin-top: 5px; font-variant-numeric: tabular-num
 .file-picker[data-selected] .file-selection { color: var(--ink); font-weight: 700; }
 .file-button { flex: none; }
 .file-hint { font-size: .875rem; }
+.drive-picker { border-style: solid; border-color: #dae6f7; background: #f6f9fe; }
+.drive-picker .file-selection { color: var(--ink); }
+#drive-open { color: var(--blue); text-decoration: none; border-color: #d1e2fc; }
+#drive-open:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+#switch-upload { justify-self: start; color: var(--blue); border: 0; padding-inline: 6px; font-size: .875rem; }
+#confirm-file { white-space: pre-wrap; line-height: 1.7; }
 
 .confirmation { padding: 0 15px; }
 .confirmation > div { padding-block: 13px; }
@@ -379,6 +385,7 @@ progress { display: block; width: 100%; height: 10px; margin-top: 8px; accent-co
     .state-icon { width: 36px; height: 36px; border-radius: 12px; }
     .state-icon .icon { width: 19px; height: 19px; }
     .actions .primary { flex: 1 1 auto; }
+    #drive-open, #drive-retry { width: 100%; }
 }
 
 @media (max-width: 350px) {

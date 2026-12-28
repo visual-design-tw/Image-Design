@@ -1133,6 +1133,7 @@
         .catalog-muted { color: var(--catalog-muted); }
         .catalog-format-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; border: 1px solid var(--catalog-border); border-radius: 15px; background: #f2f2f5; }
         .catalog-format-option { position: relative; min-width: 0; }
+        .catalog-upload-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .catalog-format-option input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
         .catalog-format-option span { display: grid; place-items: center; min-height: 42px; padding: 5px; border: 1px solid transparent; border-radius: 11px; color: var(--catalog-muted); text-align: center; cursor: pointer; }
         .catalog-format-option input:checked + span { border-color: var(--catalog-border); background: white; color: var(--catalog-ink); box-shadow: 0 1px 2px #0000000d; }
@@ -2222,7 +2223,7 @@
         const REMOTE_STATE_CACHE_PREFIX = "shapeprint_remote_state_v1:";
         const REMOTE_STATE_CACHE_MAX_AGE_MS = 8 * 60 * 60 * 1000;
         const REMEMBERED_LOGIN_KEY = "shapeprint_remembered_login_v1";
-        const APP_RELEASE = "2026.12.18-workspace-sync.1";
+        const APP_RELEASE = "2026.12.28-catalog-drive.1";
         const REMEMBERED_EMAIL_KEY = "shapeprint_remembered_email_v2";
         const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbyfTfGZtJMc8tPEFDW2lqi_11bDQ7B8Pj_4jVBDArX13jYu9ZxomYoCU0SgMbDuqus/exec";
         const ENABLE_DEMO_MODE = false;
@@ -10157,9 +10158,10 @@
             if (!id) return null;
             if (recordType === 'catalog-submission') {
                 if (!isShapePrintAccount(currentUser) || catalogWorkspace.owner !== currentUser.User_ID) return null;
-                const entry = catalogWorkspace.board?.rows.flatMap(row => row.versions).find(row => row.id === id);
+                const version = catalogWorkspace.board?.rows.flatMap(row => row.versions).find(row => row.id === id.split(':')[0]);
+                const entry = catalogAttachments(version).find(file => file.id === id);
                 return entry?.fileId ? { File_Name: entry.fileName, File_Size: entry.fileSize, Drive_File_ID: entry.fileId,
-                    Submitted_At: entry.submittedAt } : null;
+                    Submitted_At: version.submittedAt } : null;
             }
             if (recordType === 'assignment-guide') {
                 const assignment = state.Assignments.find(function(item) { return item.Assignment_ID === id; });
@@ -18965,7 +18967,7 @@
             const view = catalogWorkspaceForUser();
             if (!view.board || view.busy) return;
             const data = view.board;
-            if (!['review', 'service-upload'].includes(kind) && !data.manager) return;
+            if (!['review', 'service-upload', 'drive-link'].includes(kind) && !data.manager) return;
             const row = data.rows.find(entry => entry.id === id);
             let values = {};
             let record = null;
@@ -18976,8 +18978,13 @@
                 record = data.items.find(entry => entry.id === id);
                 values = { ...record, dueAt: catalogTaipeiInput(record?.dueAt || Date.now() + 7 * 86400000),
                     format: record?.format || 'both', verifyEmail: record ? record.verifyEmail : false,
+                    uploadMode: record && record.format !== 'text' ? record.uploadMode || 'website' : 'drive',
                     textFields: record?.textFields?.length ? record.textFields.map(field => ({ ...field }))
                         : [catalogTextFieldDraft('文字內容', record && record.format !== 'file' ? data.textFieldLimits?.totalChars : 500)] };
+            } else if (kind === 'drive-link') {
+                if (!row?.canShare || row.item.uploadMode !== 'drive') return;
+                record = row;
+                values = { driveEmail: row.driveEmail || '', websiteOnly: row.linkStatus === 'active' && !row.driveEmail };
             } else if (['delete-item', 'restore-item', 'purge-item'].includes(kind)) {
                 if (!Array.isArray(data.deletedItems)) return;
                 record = (kind === 'delete-item' ? data.items : data.deletedItems).find(item => item.id === id);
@@ -19062,6 +19069,10 @@
                 return;
             }
             form.values[input.name] = input.type === 'checkbox' ? input.checked : input.value;
+            if (form.kind === 'drive-link' && input.name === 'websiteOnly') {
+                drawCatalogWorkspace();
+                document.querySelector('#catalog-editor input[name="websiteOnly"]')?.focus({ preventScroll: true });
+            }
             if (form.kind === 'purge-item' && input.name === 'confirmation') {
                 const button = document.getElementById('catalog-purge-confirm');
                 if (button) button.disabled = input.value !== CATALOG_PURGE_CONFIRMATION;
@@ -19202,7 +19213,13 @@
                         <div class="catalog-format-options">${catalogFormats.map(option => `<label class="catalog-format-option text-sm font-semibold">
                             <input id="catalog-format-${option.id}" type="radio" name="format" value="${option.id}" ${values.format === option.id ? 'checked' : ''} onchange="catalogDraftChange(this)"><span>${option.name}</span>
                         </label>`).join('')}</div></fieldset>`
-                        : `<p class="flex flex-wrap items-center gap-2 text-sm font-semibold">收件格式 <span class="catalog-chip">${catalogFormatLabel(record.format)}</span><span class="text-xs font-normal catalog-muted">已分配，格式固定</span></p>`}
+                        : `<p class="flex flex-wrap items-center gap-2 text-sm font-semibold">收件格式 <span class="catalog-chip">${catalogFormatLabel(record.format)}</span>${values.format !== 'text' ? `<span class="catalog-chip">${values.uploadMode === 'drive' ? 'Google Drive' : '網站上傳'}</span>` : ''}<span class="text-xs font-normal catalog-muted">已分配，格式固定</span></p>`}
+                    ${formatEditable && values.format !== 'text' ? `<fieldset class="min-w-0"><legend class="mb-1.5 text-sm font-semibold">附件上傳方式</legend>
+                        <div class="catalog-format-options catalog-upload-options">${[['drive', 'Google Drive'], ['website', '網站上傳']].map(([mode, label]) => `<label class="catalog-format-option text-sm font-semibold">
+                            <input type="radio" name="uploadMode" value="${mode}" ${values.uploadMode === mode ? 'checked' : ''} onchange="catalogDraftChange(this)"><span>${label}</span>
+                        </label>`).join('')}</div>
+                        <p class="mt-1 text-xs catalog-muted">Drive：最多 10 個檔案，共 500 MB，可改用網站上傳。網站：單檔 100 MB。</p>
+                    </fieldset>` : ''}
                     ${catalogField('繳交規格', `<textarea class="catalog-input" name="requirements" required maxlength="5000" rows="2" placeholder="填寫給小組看的繳交說明" oninput="catalogDraftChange(this)">${escapeHtml(values.requirements || '')}</textarea>`)}
                     ${values.format !== 'file' || !record || record.verifyEmail || data.service ? `<div data-catalog-form-settings class="space-y-2">
                         ${values.format === 'file' ? '' : catalogItemDisclosure(form, 'text', '文字欄位', fieldCount + ' 欄', catalogTextFieldEditor(values, record, data.textFieldLimits))}
@@ -19210,6 +19227,15 @@
                         ${data.service ? catalogItemDisclosure(form, 'service', '指定排版人員', values.allowServiceRequest ? '開啟' : '關閉',
                             `<label class="flex items-start gap-2 text-sm"><input name="allowServiceRequest" type="checkbox" ${values.allowServiceRequest ? 'checked' : ''} onchange="catalogDraftChange(this)" class="mt-1 shrink-0"><span>允許小組從專屬連結選擇希望的排版人員<span class="mt-1 block catalog-muted">小組先選人再繳交，素材通過後由組長確認分工。</span></span></label>`) : ''}
                     </div>` : ''}`;
+            } else if (kind === 'drive-link') {
+                const rotate = record.linkStatus === 'active';
+                title = (rotate ? '換發' : '建立') + '第 ' + escapeHtml(record.group.number) + ' 組上傳連結';
+                fields = `<p class="catalog-break text-sm font-semibold">${escapeHtml(record.item.title)} ・ ${escapeHtml(catalogRosterName(record.group))}</p>
+                    ${values.websiteOnly ? '' : catalogField('小組上傳用的 Google 帳號', input('driveEmail', 254, '例如：student@gmail.com', 'email'))}
+                    <p class="text-sm catalog-muted">${values.websiteOnly ? '此組只用網站上傳，單檔最多 100 MB。' : '只授權這個帳號使用小組資料夾。請將建立好的專屬連結傳給小組。'}</p>
+                    <label class="flex items-center gap-2 text-sm"><input type="checkbox" name="websiteOnly" ${values.websiteOnly ? 'checked' : ''} onchange="catalogDraftChange(this)">此組只用網站上傳</label>
+                    ${rotate ? '<p class="text-sm text-[#984600]">換發後，舊連結和原資料夾權限會失效，尚未送出的附件需重新上傳。</p>' : ''}`;
+                buttons = `<button type="submit" class="catalog-button catalog-button-primary">${rotate ? '確認換發' : '建立並複製連結'}</button>`;
             } else if (kind === 'purge-item') {
                 title = '永久刪除收件項目？';
                 fields = `<p class="catalog-break text-sm font-semibold">${escapeHtml(record.title)}</p>
@@ -19310,7 +19336,7 @@
             } else if (view.section === 'items') {
                 content = `<section class="catalog-surface"><div class="flex flex-wrap items-center justify-between gap-3"><div><h3 class="text-lg font-bold">收件項目</h3><p class="text-sm catalog-muted">只要設定一次規格，就能分配給多個小組。</p></div>
                     ${catalogButton('建立收件項目', "openCatalogEditor('item')", true, view.busy)}</div>
-                    <div class="mt-4 divide-y divide-[#E4E8EE]">${board.items.length ? board.items.map(item => `<article class="flex flex-wrap items-center justify-between gap-3 py-3"><div class="min-w-0"><h4 class="catalog-break font-semibold">${escapeHtml(item.title)}</h4><p class="text-sm catalog-muted">${catalogDateLabel(item.dueAt)} 截止 ・ ${catalogFormatLabel(item.format)}${item.textFields?.length ? ' ・ ' + item.textFields.length + ' 個文字欄位' : ''} ・ ${item.verifyEmail ? '依小組信箱設定驗證' : '專屬連結繳交'}</p></div>
+                    <div class="mt-4 divide-y divide-[#E4E8EE]">${board.items.length ? board.items.map(item => `<article class="flex flex-wrap items-center justify-between gap-3 py-3"><div class="min-w-0"><h4 class="catalog-break font-semibold">${escapeHtml(item.title)}</h4><p class="text-sm catalog-muted">${catalogDateLabel(item.dueAt)} 截止 ・ ${catalogFormatLabel(item.format)}${item.format === 'text' ? '' : item.uploadMode === 'drive' ? ' ・ Google Drive' : ' ・ 網站上傳'}${item.textFields?.length ? ' ・ ' + item.textFields.length + ' 個文字欄位' : ''} ・ ${item.verifyEmail ? '依小組信箱設定驗證' : '專屬連結繳交'}</p></div>
                         <div class="flex flex-wrap gap-2">${catalogButton('編輯', "openCatalogEditor('item','" + escapeInlineJsString(item.id) + "')", false, view.busy)}
                         ${catalogButton('分配小組', "openCatalogEditor('assign','" + escapeInlineJsString(item.id) + "')", false, view.busy || !board.groups.length)}
                         ${Array.isArray(board.deletedItems) ? `<button type="button" class="catalog-button catalog-button-danger" onclick="openCatalogEditor('delete-item','${escapeInlineJsString(item.id)}')" ${view.busy ? 'disabled' : ''}>刪除</button>` : ''}</div></article>`).join('') : '<p class="py-3 text-sm catalog-muted">尚未有收件項目。</p>'}</div>
@@ -19356,6 +19382,10 @@
                 ${catalogEditorMarkup(view)}${share}${content}</div>`;
         }
 
+        function catalogAttachments(record) {
+            return record?.files || (record?.fileName ? [record] : []);
+        }
+
         function catalogServiceCaseMarkup(order, view) {
             const id = escapeInlineJsString(order.id);
             const disabled = view.busy || view.loading;
@@ -19381,7 +19411,7 @@
                 ${order.material ? `<details class="rounded-xl bg-[#F6F8FB] px-3 py-2.5">
                     <summary class="cursor-pointer text-sm font-semibold">原始素材 ・ 第 ${order.material.version} 版</summary>
                     <div class="space-y-2 pt-2 text-sm">${order.material.text ? `<p class="catalog-break whitespace-pre-wrap">${escapeHtml(order.material.text)}</p>` : ''}
-                    ${order.material.fileName ? `<div class="flex flex-wrap items-center gap-2"><span class="catalog-break">${escapeHtml(order.material.fileName)}</span>${download(order.material, 'material', '下載原始素材')}</div>` : ''}</div></details>` : ''}
+                    ${catalogAttachments(order.material).map(file => `<div class="flex flex-wrap items-center gap-2"><span class="catalog-break">${escapeHtml(file.fileName)}</span>${download(file, 'material', '下載原始素材')}</div>`).join('')}</div></details>` : ''}
                 ${order.results?.length ? `<details class="rounded-xl bg-[#F6F8FB] px-3 py-2.5" ${order.status === 'review' ? 'open' : ''}><summary class="cursor-pointer text-sm font-semibold">成果版本（${order.results.length}）</summary>
                     ${order.results.map(result => `<div class="space-y-1 border-t border-[#E4E8EE] py-2 text-sm"><div class="flex flex-wrap items-center gap-2">
                         <span class="catalog-break">第 ${result.version} 版｜${escapeHtml(result.fileName)} ・ ${result.status === 'returned' ? '退回修正' : catalogStatusLabel(result.status)}</span>
@@ -19399,6 +19429,7 @@
                 <div class="space-y-3 border-t border-[#E4E8EE] p-3.5">
                     <div class="flex flex-wrap items-center gap-2 text-sm catalog-muted"><span>${row.linkStatus === 'active' ? '連結使用中' : row.linkStatus === 'expired' ? '連結已過期' : '尚未開放連結'}</span><span>・</span><span>截止 ${catalogDateLabel(row.item.dueAt)}</span></div>
                     <p class="catalog-break text-sm catalog-muted">${Number(row.group.memberCount) === 2 ? '組長與組員' : '組員'}：${escapeHtml(catalogRosterName(row.group))} ・ 指導老師：${escapeHtml(row.group.advisor)}</p>
+                    ${row.item.uploadMode === 'drive' && row.linkStatus === 'active' && row.canShare ? `<p class="catalog-break text-sm catalog-muted">${row.driveEmail ? 'Google Drive：' + escapeHtml(row.driveEmail) : '此組只用網站上傳'}</p>` : ''}
                     ${row.reviewerAvailable ? '' : '<p class="text-sm text-[#984600]">目前沒有可審核的負責人，請由組長改派。</p>'}
                     <div class="flex flex-wrap gap-2">
                         ${row.canReview ? catalogButton('開始審核', "openCatalogEditor('review','" + id + "')", true, view.busy) : ''}
@@ -19416,9 +19447,9 @@
                                 ${version.textAnswers.map(answer => `<div class="space-y-1 px-3 py-2"><dt class="catalog-break font-semibold">${escapeHtml(answer.label)}</dt>
                                     <dd class="catalog-break whitespace-pre-wrap">${escapeHtml(answer.value)}</dd></div>`).join('')}
                             </dl>` : version.text ? `<p class="catalog-break whitespace-pre-wrap">${escapeHtml(version.text)}</p>` : ''}
-                            ${version.fileId ? `<div class="flex flex-wrap items-center gap-2"><span class="catalog-break">${escapeHtml(version.fileName)} ・ ${formatFileSize(version.fileSize)}</span>
-                                ${catalogButton('預覽附件', "openFilePreview('catalog-submission','" + escapeInlineJsString(version.id) + "')")}
-                                ${catalogButton(view.downloadId === version.id ? '下載中…' : '下載原檔', "downloadCatalogAttachment(this,'" + escapeInlineJsString(version.id) + "')", false, Boolean(view.downloadId))}</div>` : ''}
+                            ${catalogAttachments(version).map(file => `<div class="flex flex-wrap items-center gap-2"><span class="catalog-break">${escapeHtml(file.fileName)} ・ ${formatFileSize(file.fileSize)}</span>
+                                ${catalogButton('預覽附件', "openFilePreview('catalog-submission','" + escapeInlineJsString(file.id) + "')")}
+                                ${catalogButton(view.downloadId === file.id ? '下載中…' : '下載原檔', "downloadCatalogAttachment(this,'" + escapeInlineJsString(file.id) + "')", false, Boolean(view.downloadId))}</div>`).join('')}
                             ${version.reviewedAt ? `<p class="catalog-break catalog-muted">審核：${escapeHtml(version.reviewerName || '形印組')} ・ ${catalogDateLabel(version.reviewedAt)}${version.correctionDueAt ? ' ・ 補件至 ' + catalogDateLabel(version.correctionDueAt) : ''}</p>
                                 ${version.note ? `<p class="catalog-break whitespace-pre-wrap">${escapeHtml(version.note)}</p>` : ''}
                                 ${version.mailStatus === 'sent' ? '<p class="catalog-muted">已寄送審核結果通知</p>' : '<p class="text-[#984600]">未確認通知已寄出，可複製連結手動通知。</p>'}` : ''}
@@ -19515,6 +19546,10 @@
             const form = view.form;
             if (!form || view.busy || view.loading) return;
             const { values, record, kind } = form;
+            if (kind === 'drive-link') {
+                changeCatalogLink(record.linkStatus === 'active' ? 'rotate' : 'copy', record.id, values, record.revision);
+                return;
+            }
             if (kind.startsWith('service-')) {
                 submitCatalogServiceEditor(form, event.submitter?.value);
                 return;
@@ -19526,7 +19561,7 @@
             } else if (kind === 'item') {
                 action = 'catalogSaveItem';
                 const { textFields, ...itemValues } = values;
-                payload = { ...itemValues, itemId: form.id, requestId: form.requestId };
+                payload = { ...itemValues, itemId: form.id, requestId: form.requestId, uploadMode: values.format === 'text' ? 'none' : values.uploadMode };
                 if (view.board.textFieldLimits && (!record || record.fieldsLocked === false)) {
                     try {
                         const limits = view.board.textFieldLimits;
@@ -19575,6 +19610,9 @@
                 if (kind === 'group' && !data.group?.id || kind === 'item' && !data.item?.id || kind === 'assign' && !data.assignedCount
                     || kind === 'review' && (data.submission?.id !== payload.submissionId || data.submission.status !== payload.decision)
                     || kind === 'mode' && data.workspaceInternalOnly !== form.nextMode) throw new Error('未收到完整的操作確認，請重新整理確認。');
+                if (kind === 'item' && payload.format !== 'text' && data.item.uploadMode !== payload.uploadMode) {
+                    throw new Error('尚未確認附件上傳方式，請確認雲端版本已更新。');
+                }
                 if (kind === 'item' && payload.textFields && (data.item.format !== payload.format || !Array.isArray(data.item.textFields)
                     || JSON.stringify(data.item.textFields.map(({ label, minChars, maxChars }) => ({ label, minChars, maxChars }))) !== JSON.stringify(payload.textFields))) {
                     throw new Error('尚未確認文字欄位已儲存。請保留設定，確認雲端已更新後重試。');
@@ -19712,20 +19750,26 @@
             }
         }
 
-        function changeCatalogLink(operation, id) {
+        function changeCatalogLink(operation, id, settings, revision) {
             const view = catalogWorkspaceForUser();
             const row = view.board?.rows.find(entry => entry.id === id);
             if (!row || view.busy || view.loading) return;
-            if (operation !== 'copy' && !window.confirm(operation === 'rotate'
+            if (!settings && row.item.uploadMode === 'drive' && (operation === 'rotate' || (operation === 'copy' && row.linkStatus !== 'active'))) {
+                openCatalogEditor('drive-link', id);
+                return;
+            }
+            if (!settings && operation !== 'copy' && !window.confirm(operation === 'rotate'
                 ? '換發後，舊連結會失效。確定換發？' : '停用後，小組不能從這個連結上傳或查詢。已交資料會保留。確定停用？')) return;
-            view.form = view.link = null;
-            catalogWrite('catalogLink', { targetId: id, revision: row.revision, operation }, async function(data, view) {
+            if (!settings) view.form = null;
+            view.link = null;
+            catalogWrite('catalogLink', { ...settings, targetId: id, revision: revision ?? row.revision, operation }, async function(data, view) {
                 if (operation === 'revoke') {
                     if (data.linkStatus !== 'inactive') throw new Error('尚未確認已停用。');
                     view.message = '上傳連結已停用，已繳交資料仍保留。';
                     return;
                 }
                 if (!/^https:\/\/[^\s]+\/catalog-upload\.html#PCT_[A-Za-z0-9._-]+$/.test(String(data.url || ''))) throw new Error('未取得有效的專屬連結。');
+                view.form = null;
                 view.link = { number: row.group.number, url: data.url };
                 try {
                     await navigator.clipboard.writeText(data.url);
@@ -19758,7 +19802,7 @@
 
         async function downloadCatalogServiceFile(button, orderId, kind, recordId) {
             const order = catalogWorkspaceForUser().board?.service?.cases.find(entry => entry.id === orderId);
-            const record = kind === 'material' && order?.material?.id === recordId ? order.material
+            const record = kind === 'material' ? catalogAttachments(order?.material).find(entry => entry.id === recordId)
                 : kind === 'result' ? order?.results?.find(entry => entry.id === recordId) : null;
             if (record) return downloadCatalogChunks(button, 'catalogServiceDownload', { orderId, kind, recordId }, record.fileName, record.fileSize);
         }

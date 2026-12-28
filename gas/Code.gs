@@ -39,7 +39,7 @@ var AUTH_SESSION_MAX_PER_USER = 5;
 var AUTH_LOGIN_MAX_ATTEMPTS = 5;
 var AUTH_LOGIN_LOCKOUT_SECONDS = 10 * 60;
 var MIN_PASSWORD_LENGTH = 8;
-var APP_RELEASE = '2026.12.18-workspace-sync.1';
+var APP_RELEASE = '2026.12.28-catalog-drive.1';
 var executionConfig_;
 var lockedWorkspace_;
 var clientBuildsHeatmap_ = false;
@@ -64,6 +64,8 @@ var WORKSPACE_ACCESS_POLICY_PROPERTY = 'WORKSPACE_ACCESS_POLICY_V1';
 var CATALOG_SIGNING_KEY_PROPERTY = 'CATALOG_LINK_SIGNING_KEY_V1';
 var CATALOG_DAY_MS = 24 * 60 * 60 * 1000;
 var CATALOG_FILE_LIMIT = 100 * 1024 * 1024;
+var CATALOG_DRIVE_LIMIT = 500 * 1024 * 1024;
+var CATALOG_DRIVE_COUNT = 10;
 var CATALOG_DRAFT_TTL = 6 * 60 * 60;
 var CATALOG_TEXT_FIELD_LIMIT = 8;
 var CATALOG_TEXT_TOTAL_LIMIT = 5000;
@@ -91,14 +93,14 @@ var TABLE_SCHEMAS = {
     types: { Revision: 'number', Member_Count: 'number' }
   },
   Catalog_Items: {
-    headers: ['Item_ID', 'Title', 'Requirements', 'Format', 'Due_At', 'Verify_Email', 'Revision', 'Created_At', 'Text_Fields', 'Deleted_At', 'Allow_Service_Request'],
+    headers: ['Item_ID', 'Title', 'Requirements', 'Format', 'Due_At', 'Verify_Email', 'Revision', 'Created_At', 'Text_Fields', 'Deleted_At', 'Allow_Service_Request', 'Upload_Mode'],
     types: { Verify_Email: 'boolean', Revision: 'number', Text_Fields: 'json', Allow_Service_Request: 'boolean' },
-    optionalColumns: 3
+    optionalColumns: 4
   },
   Catalog_Targets: {
-    headers: ['Target_ID', 'Item_ID', 'Group_ID', 'Reviewer_ID', 'Link_Key', 'Link_Expires', 'Revision', 'Service_Public'],
-    types: { Revision: 'number', Link_Expires: 'number', Service_Public: 'json' },
-    optionalColumns: 1
+    headers: ['Target_ID', 'Item_ID', 'Group_ID', 'Reviewer_ID', 'Link_Key', 'Link_Expires', 'Revision', 'Service_Public', 'Drive_Email', 'Drive_Folder_ID', 'Drive_Close_Pending'],
+    types: { Revision: 'number', Link_Expires: 'number', Service_Public: 'json', Drive_Close_Pending: 'boolean' },
+    optionalColumns: 4
   },
   Catalog_Service_Orders: {
     headers: ['Order_ID', 'Target_ID', 'Source_ID', 'Requested_ID', 'Owner_ID', 'Brief', 'Due_At', 'Status', 'Public',
@@ -113,9 +115,9 @@ var TABLE_SCHEMAS = {
   Catalog_Submissions: {
     headers: ['Submission_ID', 'Target_ID', 'Request_ID', 'Link_Key', 'Input_Hash', 'Version', 'Text_Content',
       'File_Name', 'File_Size', 'Drive_File_ID', 'Submitted_At', 'Status', 'Review_Note', 'Reviewed_By',
-      'Reviewed_At', 'Correction_Due_At', 'Mail_Status', 'Text_Answers'],
-    types: { Version: 'number', File_Size: 'number', Text_Answers: 'json' },
-    optionalColumns: 1
+      'Reviewed_At', 'Correction_Due_At', 'Mail_Status', 'Text_Answers', 'Drive_Files'],
+    types: { Version: 'number', File_Size: 'number', Text_Answers: 'json', Drive_Files: 'json' },
+    optionalColumns: 2
   },
   Catalog_Purged_Items: {
     headers: ['Item_ID', 'Deleted_Revision', 'Purged_At', 'Drive_Cleanup'],
@@ -10470,13 +10472,16 @@ function dispatchCatalogAction_(action, payload) {
     catalogGuestDescribe: handleCatalogGuestDescribe_,
     catalogGuestSendCode: handleCatalogGuestSendCode_,
     catalogGuestVerify: handleCatalogGuestVerify_,
+    catalogGuestDrivePrepare: handleCatalogGuestDrivePrepare_,
+    catalogGuestDriveCheck: handleCatalogGuestDriveCheck_,
+    catalogGuestDriveSubmit: handleCatalogGuestDriveSubmit_,
     catalogGuestBegin: handleCatalogGuestBegin_,
     catalogGuestChunk: handleCatalogGuestChunk_,
     catalogGuestRequestService: handleCatalogGuestRequestService_
   };
   if (!Object.prototype.hasOwnProperty.call(handlers, action)) throw new Error('Unsupported POST action: ' + action);
   var handler = handlers[action];
-  if (['catalogBoard', 'catalogDownload', 'catalogGuestDescribe', 'catalogGuestChunk', 'catalogServiceDownload', 'catalogServiceChunk'].indexOf(action) >= 0) return handler(payload);
+  if (['catalogBoard', 'catalogDownload', 'catalogGuestDescribe', 'catalogGuestChunk', 'catalogGuestDriveSubmit', 'catalogServiceDownload', 'catalogServiceChunk'].indexOf(action) >= 0) return handler(payload);
   return withLock_(function() { return handler(payload); });
 }
 
@@ -10614,10 +10619,33 @@ function catalogNormalizeTextFields_(fields, format) {
   return normalized;
 }
 
+function catalogUploadMode_(row) {
+  if (row.Format === 'text') return 'none';
+  // A missing column belongs to an existing website-only item.
+  return row.Upload_Mode === 'drive' ? 'drive' : 'website';
+}
+
 function catalogItemView_(row, fieldsLocked) {
   return { id: row.Item_ID, title: row.Title, requirements: row.Requirements, format: row.Format,
+    uploadMode: catalogUploadMode_(row),
     dueAt: row.Due_At, verifyEmail: row.Verify_Email === true, revision: row.Revision,
     textFields: catalogItemTextFields_(row), fieldsLocked: fieldsLocked === true, allowServiceRequest: row.Allow_Service_Request === true };
+}
+
+function catalogFiles_(row) {
+  if (ensureArray_(row.Drive_Files).length) return row.Drive_Files;
+  return row.Drive_File_ID ? [{ id: row.Drive_File_ID, name: row.File_Name, size: row.File_Size }] : [];
+}
+
+function catalogFileRecords_(row) {
+  return catalogFiles_(row).map(function(file, index) {
+    return { id: row.Submission_ID + (index ? ':' + index : ''), fileName: file.name, fileSize: file.size, fileId: file.id };
+  });
+}
+
+function catalogFileRecord_(row, recordId) {
+  var file = row && catalogFind_(catalogFileRecords_(row), 'id', recordId);
+  return file ? { Submission_ID: file.id, File_Name: file.fileName, File_Size: file.fileSize, Drive_File_ID: file.fileId } : null;
 }
 
 function catalogSubmissionView_(row, users) {
@@ -10625,6 +10653,7 @@ function catalogSubmissionView_(row, users) {
   var answers = ensureArray_(row.Text_Answers);
   return {
     id: row.Submission_ID, version: row.Version, status: row.Status, textAnswers: answers,
+    files: catalogFileRecords_(row),
     text: answers.length ? answers.map(function(answer) { return answer.label + '\n' + answer.value; }).join('\n\n') : row.Text_Content,
     fileName: row.File_Name, fileSize: row.File_Size, fileId: row.Drive_File_ID, submittedAt: row.Submitted_At,
     note: row.Review_Note, reviewedAt: row.Reviewed_At, reviewerName: reviewer ? reviewer.Name : '',
@@ -10648,6 +10677,7 @@ function catalogTargetView_(target, group, item, submissions, users, actor) {
     revision: target.Revision, reviewerId: target.Reviewer_ID, reviewerName: reviewer ? reviewer.Name : '',
     reviewerAvailable: eligible, assignedToMe: assigned,
     canShare: eligible && (assigned || actor.Role === 'SuperAdmin'),
+    driveEmail: assigned || actor.Role === 'SuperAdmin' ? target.Drive_Email || '' : '',
     canReview: assigned && Boolean(latest && latest.Status === 'pending'),
     linkStatus: activeLink ? 'active' : target.Link_Key ? 'expired' : 'inactive',
     status: latest ? latest.Status : 'waiting',
@@ -10692,7 +10722,7 @@ function handleCatalogBoard_(payload) {
     counts.targets++;
     var submissions = submissionsByTarget.get(target.Target_ID) || [];
     counts.submissions += submissions.length;
-    submissions.forEach(function(row) { if (row.Drive_File_ID) counts.attachments.add(row.Drive_File_ID); });
+    submissions.forEach(function(row) { catalogFiles_(row).forEach(function(file) { counts.attachments.add(file.id); }); });
   });
   var rows = tables.Catalog_Targets.map(function(target) {
     var group = groupsById.get(target.Group_ID);
@@ -10834,7 +10864,8 @@ function catalogServiceBoard_(tables, auth, rows, contexts) {
         canUpload: owns && ['making', 'returned'].indexOf(order.Status) >= 0,
         canReview: manage && pendingReview && (!reviewerId || reviewerId === actor.User_ID),
         reviewReservedForOwner: manage && pendingReview && Boolean(reviewerId) && reviewerId !== actor.User_ID,
-        material: material && { id: material.id, version: material.version, text: material.text, fileName: material.fileName, fileSize: material.fileSize },
+        material: material && { id: material.id, version: material.version, text: material.text, fileName: material.fileName, fileSize: material.fileSize,
+          files: material.files.map(function(file) { return { id: file.id, fileName: file.fileName, fileSize: file.fileSize }; }) },
         results: ctx.results.map(function(row) {
           return { id: row.Result_ID, version: row.Version, fileName: row.File_Name, fileSize: row.File_Size, submittedAt: row.Submitted_At,
             status: row.Status, note: row.Review_Note, reviewedAt: row.Reviewed_At };
@@ -11033,6 +11064,8 @@ function handleCatalogSaveGroup_(payload) {
     writes.Catalog_Targets = tables.Catalog_Targets.map(function(target) {
       if (target.Group_ID !== id || !target.Link_Key) return target;
       linksRevoked++;
+      catalogCloseDriveFolder_(target);
+      target.Drive_Email = '';
       return Object.assign({}, target, { Link_Key: '', Link_Expires: 0, Revision: target.Revision + 1 });
     });
   }
@@ -11059,14 +11092,17 @@ function handleCatalogSaveItem_(payload) {
   var format = payload.format === undefined && existing ? existing.Format : String(payload.format || '');
   if (!title || title.length > 120 || !requirements || requirements.length > 5000) throw new Error('請填寫收件名稱與繳交規格。');
   if (['text', 'file', 'both'].indexOf(format) === -1) throw new Error('請選擇收件格式。');
+  var mode = format === 'text' ? 'none' : payload.uploadMode === undefined
+    ? (existing && existing.Format !== 'text' ? catalogUploadMode_(existing) : 'drive') : payload.uploadMode;
+  if (format !== 'text' && ['drive', 'website'].indexOf(mode) < 0) throw new Error('請選擇附件上傳方式。');
   var currentFields = existing ? catalogItemTextFields_(existing) : [];
   // Older clients can continue creating single-text items without sending a field schema.
   var textFields = payload.textFields === undefined ? (format === 'file' ? [] : currentFields)
     : catalogNormalizeTextFields_(payload.textFields, format);
   var fieldsLocked = tables.Catalog_Targets.some(function(target) { return target.Item_ID === id; });
-  var configChanged = existing && (existing.Format !== format || JSON.stringify(currentFields) !== JSON.stringify(textFields));
+  var configChanged = existing && (existing.Format !== format || catalogUploadMode_(existing) !== mode || JSON.stringify(currentFields) !== JSON.stringify(textFields));
   if (fieldsLocked && configChanged) {
-    throw new Error('CATALOG_CHANGED: 此項目已分配給小組，不能更改收件格式或文字欄位。');
+    throw new Error('CATALOG_CHANGED: 此項目已分配給小組，不能更改收件格式、上傳方式或文字欄位。');
   }
   if ((!existing || existing.Due_At !== due) && (Date.parse(due) <= Date.now() || Date.parse(due) > Date.now() + 366 * CATALOG_DAY_MS)) {
     throw new Error('截止時間須晚於現在，且在一年以內。');
@@ -11074,7 +11110,7 @@ function handleCatalogSaveItem_(payload) {
   var next = { Item_ID: id, Title: title, Requirements: requirements, Format: format, Due_At: due,
     Verify_Email: existing ? existing.Verify_Email : payload.verifyEmail !== false,
     Revision: existing ? existing.Revision + 1 : 1, Created_At: existing ? existing.Created_At : new Date().toISOString(),
-    Text_Fields: textFields.length ? textFields : null,
+    Text_Fields: textFields.length ? textFields : null, Upload_Mode: mode,
     Allow_Service_Request: payload.allowServiceRequest === undefined ? existing?.Allow_Service_Request === true : payload.allowServiceRequest === true };
   if (existing && !configChanged && ['Title', 'Requirements', 'Due_At'].every(function(key) { return existing[key] === next[key]; })
     && (existing.Allow_Service_Request === true) === next.Allow_Service_Request) {
@@ -11103,6 +11139,8 @@ function handleCatalogSetItemDeleted_(payload) {
   if (payload.deleted) {
     tables.Catalog_Targets.forEach(function(target) {
       if (target.Item_ID !== item.Item_ID || (!target.Link_Key && !target.Link_Expires)) return;
+      catalogCloseDriveFolder_(target);
+      target.Drive_Email = '';
       Object.assign(target, { Link_Key: '', Link_Expires: 0, Revision: target.Revision + 1 });
       writes.Catalog_Targets = tables.Catalog_Targets;
     });
@@ -11157,13 +11195,19 @@ function handleCatalogPurgeItem_(payload) {
   return catalogPurgeReceipt_(saved, savedReceipt);
 }
 
+function catalogReferencedFiles_(rows) {
+  return new Set(rows.flatMap(catalogFiles_).map(function(file) { return file.id; }));
+}
+
 function catalogPlanAttachmentTrash_(all, targets, retainedSubmissions) {
-  var referenced = new Set(retainedSubmissions.map(function(row) { return row.Drive_File_ID; }));
+  var referenced = catalogReferencedFiles_(retainedSubmissions);
   var owners = new Map();
   all.forEach(function(row) {
-    if (!row.Drive_File_ID || !targets.has(row.Target_ID)) return;
+    if (!targets.has(row.Target_ID)) return;
     var group = targets.get(row.Target_ID);
-    owners.set(row.Drive_File_ID, owners.has(row.Drive_File_ID) && owners.get(row.Drive_File_ID) !== group ? '' : group);
+    catalogFiles_(row).forEach(function(file) {
+      owners.set(file.id, owners.has(file.id) && owners.get(file.id) !== group ? '' : group);
+    });
   });
   var cleanup = { pending: [], trashed: 0, retained: 0 };
   owners.forEach(function(group, fileId) {
@@ -11191,7 +11235,7 @@ function catalogPurgeReceipt_(tables, receipt) {
   var result = { itemId: receipt.Item_ID, purged: true };
   var cleanup = receipt.Drive_Cleanup;
   if (!cleanup) return result;
-  var referenced = new Set(tables.Catalog_Submissions.map(function(row) { return row.Drive_File_ID; }));
+  var referenced = catalogReferencedFiles_(tables.Catalog_Submissions);
   var pending = ensureArray_(cleanup.pending);
   var remaining = pending.slice(12);
   pending.slice(0, 12).forEach(function(entry) {
@@ -11316,6 +11360,8 @@ function handleCatalogLink_(payload) {
   if (payload.operation === 'revoke') {
     if (!target.Link_Key) return { linkStatus: 'inactive' };
     catalogAssertRevision_(target, payload.revision);
+    catalogCloseDriveFolder_(target);
+    target.Drive_Email = '';
     Object.assign(target, { Link_Key: '', Link_Expires: 0, Revision: target.Revision + 1 });
     writeCatalogTables_({ Catalog_Targets: tables.Catalog_Targets });
     return { linkStatus: 'inactive' };
@@ -11325,6 +11371,11 @@ function handleCatalogLink_(payload) {
   }
   if (!target.Link_Key || target.Link_Expires <= Date.now() || payload.operation === 'rotate') {
     catalogAssertRevision_(target, payload.revision);
+    var drive = catalogUploadMode_(context.item) === 'drive' && payload.websiteOnly !== true;
+    var email = drive ? String(payload.driveEmail || '').trim().toLowerCase() : '';
+    if (drive && !catalogDriveEmailValid_(email)) throw new Error('請填寫該組用來上傳的 Google 帳號，或選擇只用網站上傳。');
+    catalogCloseDriveFolder_(target);
+    target.Drive_Email = email;
     target.Link_Key = catalogIdPart_();
     target.Link_Expires = Math.max(Date.now(), Date.parse(context.item.Due_At) || 0) + 30 * CATALOG_DAY_MS;
     target.Revision += 1;
@@ -11411,10 +11462,12 @@ function handleCatalogReview_(payload) {
 function getCatalogPreviewRecord_(payload) {
   var auth = requireCatalogStaff_(payload);
   var tables = readCatalogTables_(['Catalog_Roster', 'Catalog_Items', 'Catalog_Targets', 'Catalog_Submissions']);
-  var row = catalogFind_(tables.Catalog_Submissions, 'Submission_ID', payload.recordId);
+  var row = catalogFind_(tables.Catalog_Submissions, 'Submission_ID', String(payload.recordId || '').split(':')[0]);
   var context = row && catalogTargetContext_(tables, row.Target_ID);
   requireCatalogTargetAccess_(context, auth.actor, false);
-  return row;
+  var file = catalogFileRecord_(row, payload.recordId);
+  if (!file) throw new Error('找不到此版本指定的附件。');
+  return file;
 }
 
 function handleCatalogDownload_(payload) {
@@ -11425,7 +11478,7 @@ function handleCatalogDownload_(payload) {
 function readCatalogFileChunk_(row, recordId, start) {
   var total = Number(row.File_Size);
   if (!/^[A-Za-z0-9_-]{10,200}$/.test(row.Drive_File_ID || '') || !Number.isSafeInteger(total) ||
-    total < 1 || total > CATALOG_FILE_LIMIT || !Number.isSafeInteger(start) || start < 0 || start >= total) {
+    total < 1 || total > CATALOG_DRIVE_LIMIT || !Number.isSafeInteger(start) || start < 0 || start >= total) {
     throw new Error('找不到可下載的附件，請重新載入。');
   }
   var file = getDriveFileInRoot_(row.Drive_File_ID);
@@ -11453,7 +11506,7 @@ function handleCatalogServiceDownload_(payload) {
   if (!ctx || (!catalogServiceIsManager_(ctx, auth.actor) && !catalogServiceIsOwner_(ctx, auth.actor))) {
     throw new Error('FORBIDDEN: 只有負責人與管理者可以下載此案附件。');
   }
-  var record = payload.kind === 'material' && ctx.source && ctx.source.Submission_ID === payload.recordId ? ctx.source
+  var record = payload.kind === 'material' ? catalogFileRecord_(ctx.source, payload.recordId)
     : payload.kind === 'result' ? catalogFind_(ctx.results, 'Result_ID', payload.recordId) : null;
   if (!record) throw new Error('找不到此案指定的素材或成果。');
   return readCatalogFileChunk_(record, payload.recordId, payload.offset);
@@ -11556,6 +11609,8 @@ function catalogGuestView_(context, verified) {
     members: [context.group.Leader_Name, context.group.Member_Name].map(function(name) { return String(name || '').trim(); }).filter(Boolean),
     requirements: context.item.Requirements,
     format: context.item.Format,
+    uploadMode: catalogUploadMode_(context.item) === 'drive' && !context.target.Drive_Email ? 'website' : catalogUploadMode_(context.item),
+    driveMaxBytes: CATALOG_DRIVE_LIMIT, driveMaxFiles: CATALOG_DRIVE_COUNT,
     textFields: catalogItemTextFields_(context.item),
     dueAt: window.dueAt,
     canSubmit: window.canSubmit,
@@ -11633,7 +11688,7 @@ function catalogMIMEType_(name) {
   return types[parseFileMeta_(name).extension] || 'application/octet-stream';
 }
 
-function catalogGuestInputs_(context, payload) {
+function catalogGuestInputs_(context, payload, driveSnapshot) {
   var format = context.item.Format;
   var text = String(payload.text || '').trim();
   var fields = catalogItemTextFields_(context.item);
@@ -11668,7 +11723,7 @@ function catalogGuestInputs_(context, payload) {
     || (format === 'file' && text) || (format !== 'file' && (!text || text.length > CATALOG_TEXT_TOTAL_LIMIT))) {
     throw new Error('CATALOG_INPUT_INVALID: 請依指定格式填寫內容，文字最多 ' + CATALOG_TEXT_TOTAL_LIMIT + ' 字。');
   }
-  if (format !== 'text') {
+  if (format !== 'text' && !driveSnapshot) {
     if (!fileName || fileName.length > 180 || /[\x00-\x1f\x7f]/.test(fileName) ||
       !isSupportedUploadExtension_(parseFileMeta_(fileName).extension) ||
       !Number.isSafeInteger(fileSize) || fileSize < 1 || fileSize > CATALOG_FILE_LIMIT) {
@@ -11676,7 +11731,7 @@ function catalogGuestInputs_(context, payload) {
     }
     fileName = sanitizeDriveEntryName_(fileName, 'upload.bin');
   } else if (fileName || fileSize) {
-    throw new Error('CATALOG_INPUT_INVALID: 此項目只收文字，不需上傳附件。');
+    throw new Error(driveSnapshot ? 'CATALOG_INPUT_INVALID: 請重新核對雲端附件。' : 'CATALOG_INPUT_INVALID: 此項目只收文字，不需上傳附件。');
   }
   var inputs = { text: text, fileName: fileName, fileSize: fileSize };
   if (textAnswers) inputs.textAnswers = textAnswers;
@@ -11722,7 +11777,19 @@ function commitCatalogGuestSubmission_(context, identity, draft) {
     Reviewed_At: '', Correction_Due_At: '', Mail_Status: '', Text_Answers: draft.textAnswers || null
   };
   if (draft.fileSize && !submission.Drive_File_ID) throw new Error('CATALOG_UPLOAD_RETRY: 附件尚未確認，請重試。');
-  writeCatalogTables_({ Catalog_Submissions: context.tables.Catalog_Submissions.concat([submission]) });
+  if (draft.driveFiles) submission.Drive_Files = draft.driveFiles;
+  var writes = { Catalog_Submissions: context.tables.Catalog_Submissions.concat([submission]) };
+  if (context.target.Drive_Folder_ID) {
+    try {
+      catalogCloseDriveFolder_(context.target);
+    } catch (error) {
+      // The archive is independent. Let the hourly job close the inbox without blocking a website fallback.
+      context.target.Drive_Close_Pending = true;
+      console.warn('專刊待繳資料夾將由排程重試撤銷權限。');
+    }
+    writes.Catalog_Targets = context.tables.Catalog_Targets;
+  }
+  writeCatalogTables_(writes);
   context.versions.unshift(submission);
   return catalogReceipt_(context, submission);
 }
@@ -11744,6 +11811,221 @@ function getPrivateCatalogFolder_(segments) {
     assertPrivate(folder);
   });
   return folder;
+}
+
+// Drive is a temporary, account-scoped inbox. Only private copies enter the review archive.
+function catalogDriveEmailValid_(email) {
+  return typeof email === 'string' && email.length <= 254 && /^[^\s@,;<>"()]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email);
+}
+
+function catalogDriveRequest_(path, method, body) {
+  var options = { method: method || 'get', headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    muteHttpExceptions: true, followRedirects: false };
+  if (body) {
+    options.contentType = 'application/json';
+    options.payload = JSON.stringify(body);
+  }
+  var response = UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files' + path, options);
+  var status = response.getResponseCode();
+  if (status < 200 || status >= 300) {
+    throw new Error('CATALOG_DRIVE_UNAVAILABLE: 無法存取 Google Drive。請確認帳號與共用權限，或改用網站上傳。');
+  }
+  return status === 204 ? {} : JSON.parse(response.getContentText());
+}
+
+function catalogDriveId_(value) {
+  if (!/^[a-zA-Z0-9_-]{10,200}$/.test(String(value || ''))) throw new Error('CATALOG_DRIVE_INVALID: 無法確認雲端附件，請重新核對。');
+  return value;
+}
+
+function catalogDriveFolder_(target) {
+  var folder = catalogDriveRequest_('/' + catalogDriveId_(target.Drive_Folder_ID)
+    + '?fields=id,trashed,mimeType,ownedByMe,writersCanShare,appProperties,permissions(id,type,role,emailAddress)');
+  if (folder.id !== target.Drive_Folder_ID || folder.mimeType !== 'application/vnd.google-apps.folder' ||
+    !folder.ownedByMe || folder.appProperties?.catalogInbox !== target.Target_ID || !folder.permissions?.some(function(p) { return p.role === 'owner'; })) {
+    throw new Error('CATALOG_DRIVE_INVALID: 無法確認小組資料夾，請聯絡形印組。');
+  }
+  return folder;
+}
+
+function catalogDrivePrivateParent_(folder) {
+  var owner = folder.getOwner()?.getEmail();
+  if (!owner || folder.isTrashed() || folder.getEditors().concat(folder.getViewers()).some(function(user) {
+    return user.getEmail() !== owner;
+  })) throw new Error('CATALOG_DRIVE_INVALID: 收件資料夾必須由擁有者私人存取，請聯絡形印組。');
+  return folder.getId();
+}
+
+function catalogCloseDriveFolder_(target) {
+  if (!target.Drive_Folder_ID) return;
+  var folder = catalogDriveFolder_(target);
+  folder.permissions.forEach(function(permission) {
+    if (permission.role === 'owner') return;
+    catalogDriveRequest_('/' + folder.id + '/permissions/' + encodeURIComponent(permission.id), 'delete');
+  });
+  target.Drive_Folder_ID = '';
+  target.Drive_Close_Pending = false;
+}
+
+function expireCatalogDriveFolders_() {
+  withLock_(function() {
+    var tables = readCatalogBoardData_(false);
+    var closed = 0, failed = 0;
+    tables.Catalog_Targets.forEach(function(target) {
+      if (!target.Drive_Folder_ID || closed + failed >= 10) return;
+      var context = catalogTargetContext_(tables, target.Target_ID);
+      if (!target.Drive_Close_Pending && context && target.Link_Key && target.Link_Expires > Date.now() && catalogGuestWindow_(context).canSubmit) return;
+      try { catalogCloseDriveFolder_(target); closed++; } catch (error) { failed++; }
+    });
+    if (closed) writeCatalogTables_({ Catalog_Targets: tables.Catalog_Targets });
+    if (failed) throw new Error('有 ' + failed + ' 個專刊資料夾未能撤銷權限，下次排程將重試。');
+  });
+}
+
+function catalogDriveContext_(identity, payload) {
+  var context = readCatalogGuestContext_(identity, true);
+  requireCatalogGuestGrant_(context, payload);
+  if (catalogUploadMode_(context.item) !== 'drive' || !catalogDriveEmailValid_(context.target.Drive_Email)) {
+    throw new Error('CATALOG_DRIVE_INVALID: 本連結未設定 Google 帳號，請改用網站上傳。');
+  }
+  return context;
+}
+
+function catalogDriveOpen_(context, payload) {
+  catalogAssertCanSubmit_(context, payload.expectedVersion);
+  catalogAssertInitialServiceChoice_(context);
+}
+
+function catalogDriveAccess_(target, expectedVersion, allowGrant) {
+  var folder = catalogDriveFolder_(target);
+  var shared = folder.permissions.filter(function(permission) { return permission.role !== 'owner'; });
+  if (target.Drive_Close_Pending || folder.appProperties.catalogVersion !== String(expectedVersion + 1) ||
+    folder.trashed || folder.writersCanShare !== false || shared.length > 1 || shared.some(function(permission) {
+    return permission.type !== 'user' || permission.role !== 'writer' || String(permission.emailAddress).toLowerCase() !== target.Drive_Email;
+  })) throw new Error('CATALOG_DRIVE_INVALID: 資料夾權限已變更，請聯絡形印組或改用網站上傳。');
+  if (folder.permissions.some(function(permission) {
+    return permission.role === 'owner' && String(permission.emailAddress).toLowerCase() === target.Drive_Email;
+  })) return folder.id;
+  if (!shared.length) {
+    if (!allowGrant) throw new Error('CATALOG_DRIVE_CHANGED: 請返回上一步，重新開啟 Google Drive。');
+    catalogDriveRequest_('/' + folder.id + '/permissions?sendNotificationEmail=false', 'post',
+      { type: 'user', role: 'writer', emailAddress: target.Drive_Email });
+    return catalogDriveAccess_(target, expectedVersion, false);
+  }
+  return folder.id;
+}
+
+function handleCatalogGuestDrivePrepare_(payload) {
+  var context = catalogDriveContext_(catalogCheckLink_(payload), payload);
+  catalogDriveOpen_(context, payload);
+  var target = context.target;
+  catalogRateLimit_('drive-open:' + target.Target_ID, 20, 600);
+  if (target.Drive_Close_Pending) catalogCloseDriveFolder_(target);
+  if (!target.Drive_Folder_ID) {
+    if (!ScriptApp.getProjectTriggers().some(function(trigger) { return trigger.getHandlerFunction() === 'expireCatalogDriveFolders_'; })) {
+      ScriptApp.newTrigger('expireCatalogDriveFolders_').timeBased().everyHours(1).create();
+    }
+    var parent = getPrivateCatalogFolder_(['專刊待繳', context.item.Item_ID, context.group.Group_ID]);
+    var folder = catalogDriveRequest_('?fields=id&ignoreDefaultVisibility=true', 'post', {
+      name: '第 ' + context.group.Group_Number + ' 組 - ' + sanitizeDriveEntryName_(context.item.Title, '專刊') + ' - v' + (payload.expectedVersion + 1),
+      mimeType: 'application/vnd.google-apps.folder', parents: [catalogDrivePrivateParent_(parent)], writersCanShare: false,
+      appProperties: { catalogInbox: target.Target_ID, catalogVersion: String(payload.expectedVersion + 1) }
+    });
+    target.Drive_Folder_ID = catalogDriveId_(folder.id);
+    // Persist the reference before granting access, even if the next request times out.
+    writeCatalogTables_({ Catalog_Targets: context.tables.Catalog_Targets });
+  }
+  var id = catalogDriveAccess_(target, payload.expectedVersion, true);
+  return { folderUrl: 'https://drive.google.com/drive/folders/' + id };
+}
+
+function catalogDriveSnapshot_(context) {
+  var target = context.target;
+  if (!target.Drive_Folder_ID) throw new Error('CATALOG_DRIVE_CHANGED: 請先開啟小組的 Google Drive 資料夾。');
+  var folderId = catalogDriveAccess_(target, context.versions[0]?.Version || 0, false);
+  var listing = catalogDriveRequest_('?q=' + encodeURIComponent("'" + folderId + "' in parents and trashed = false")
+    + '&pageSize=' + (CATALOG_DRIVE_COUNT + 1)
+    + '&fields=nextPageToken,incompleteSearch,files(id,name,size,mimeType,parents,trashed,version,md5Checksum,owners(emailAddress))');
+  var files = ensureArray_(listing.files);
+  if (listing.nextPageToken || listing.incompleteSearch || files.length > CATALOG_DRIVE_COUNT) {
+    throw new Error('CATALOG_DRIVE_CHANGED: 請確認上傳已完成，最多 10 個檔案，超過請先打包成 ZIP。');
+  }
+  if (!files.length) throw new Error('CATALOG_DRIVE_CHANGED: 尚未看到附件。請等 Drive 顯示上傳完成後再核對。');
+  var total = 0;
+  var entries = files.map(function(file) {
+    var name = String(file.name || '').trim(), size = Number(file.size);
+    if (file.trashed || file.parents?.length !== 1 || file.parents[0] !== folderId ||
+      !file.owners?.some(function(owner) { return String(owner.emailAddress).toLowerCase() === target.Drive_Email; }) ||
+      !file.md5Checksum || /^application\/vnd\.google-apps\./.test(file.mimeType) || !name || name.length > 180 ||
+      /[\x00-\x1f\x7f]/.test(name) || !isSupportedUploadExtension_(parseFileMeta_(name).extension) || !Number.isSafeInteger(size) || size < 1) {
+      throw new Error('CATALOG_DRIVE_CHANGED: 請使用指定帳號直接上傳支援的檔案，不可放入資料夾、捷徑或空檔案。');
+    }
+    total += size;
+    return { id: catalogDriveId_(file.id), name: sanitizeDriveEntryName_(name), size: size, version: file.version, checksum: file.md5Checksum };
+  }).sort(function(a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; });
+  if (total > CATALOG_DRIVE_LIMIT) throw new Error('CATALOG_DRIVE_CHANGED: 附件合計不可超過 500 MB。');
+  return { files: entries, signature: hashSessionToken_(JSON.stringify([catalogGuestScope_(context), folderId, entries])) };
+}
+
+function handleCatalogGuestDriveCheck_(payload) {
+  var context = catalogDriveContext_(catalogCheckLink_(payload), payload);
+  catalogDriveOpen_(context, payload);
+  catalogRateLimit_('drive-check:' + context.target.Target_ID, 40, 600);
+  var snapshot = catalogDriveSnapshot_(context);
+  return { signature: snapshot.signature, files: snapshot.files.map(function(file) { return { name: file.name, size: file.size }; }) };
+}
+
+function handleCatalogGuestDriveSubmit_(payload) {
+  var identity = catalogCheckLink_(payload);
+  var requestId = catalogRequestId_(payload);
+  var start = withLock_(function() {
+    var context = catalogDriveContext_(identity, payload);
+    var values = catalogGuestInputs_(context, payload, true);
+    if (typeof payload.signature !== 'string' || payload.signature.length > 100) throw new Error('CATALOG_DRIVE_CHANGED: 請重新核對附件。');
+    var draft = Object.assign({}, values, { requestId: requestId, expectedVersion: payload.expectedVersion,
+      inputHash: hashSessionToken_(JSON.stringify([values, payload.signature, payload.expectedVersion])) });
+    if (catalogPreviousReceipt_(context, identity, requestId)) return { prior: commitCatalogGuestSubmission_(context, identity, draft) };
+    catalogDriveOpen_(context, payload);
+    catalogRateLimit_('drive-submit:' + identity.targetId, 8, 600);
+    var snapshot = catalogDriveSnapshot_(context);
+    if (snapshot.signature !== payload.signature) throw new Error('CATALOG_DRIVE_CHANGED: 附件已變更，請返回上一步重新核對。');
+    return { draft: draft, files: snapshot.files, archive: catalogDrivePrivateParent_(getCatalogUploadFolder_(context)) };
+  });
+  if (start.prior) return start.prior;
+  var copies = [], committing = false;
+  try {
+    // Do not hold the shared script lock during server-side transfers.
+    start.files.forEach(function(file) {
+      var copy = catalogDriveRequest_('/' + file.id + '/copy?ignoreDefaultVisibility=true&fields=id,parents,size,md5Checksum,ownedByMe,shared', 'post', {
+        name: 'v' + (payload.expectedVersion + 1) + '-' + file.name, parents: [start.archive]
+      });
+      if (!copy.ownedByMe || copy.parents?.length !== 1 || copy.parents[0] !== start.archive || copy.id === file.id) {
+        throw new Error('CATALOG_DRIVE_INVALID: 尚未確認收件副本，請聯絡形印組。');
+      }
+      copies.push({ id: catalogDriveId_(copy.id), name: file.name, size: file.size });
+      if (copy.shared || Number(copy.size) !== file.size || copy.md5Checksum !== file.checksum) {
+        throw new Error('CATALOG_DRIVE_CHANGED: 附件內容已變更，請返回上一步重新核對。');
+      }
+    });
+    return withLock_(function() {
+      var context = catalogDriveContext_(identity, payload);
+      var draft = start.draft;
+      if (catalogPreviousReceipt_(context, identity, requestId)) return commitCatalogGuestSubmission_(context, identity, draft);
+      catalogDriveOpen_(context, payload);
+      if (catalogDriveSnapshot_(context).signature !== payload.signature) throw new Error('CATALOG_DRIVE_CHANGED: 附件已變更，請返回上一步重新核對。');
+      draft.driveFiles = copies;
+      draft.driveFileId = copies[0].id;
+      draft.fileName = copies[0].name;
+      draft.fileSize = copies[0].size;
+      committing = true;
+      return commitCatalogGuestSubmission_(context, identity, draft);
+    });
+  } finally {
+    // A lost Sheets response may still be a successful commit. Never trash those copies.
+    if (!committing) copies.forEach(function(file) {
+      try { DriveApp.getFileById(file.id).setTrashed(true); } catch (error) { console.warn('專刊暫存副本未清除'); }
+    });
+  }
 }
 
 function catalogProbeUpload_(draft) {

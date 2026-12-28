@@ -50,6 +50,7 @@ function fakeWorkspace() {
   function privateFolder(id, name = 'Root', parent = null) {
     const folders = new Map();
     const folder = { getId: () => id, getName: () => name, getParents: () => folderIterator(parent ? [parent] : []),
+      getOwner: () => ({ getEmail: () => 'owner@example.invalid' }), getEditors: () => [], getViewers: () => [], isTrashed: () => false,
       getSharingAccess: () => result.publicFolder ? 'PUBLIC' : 'PRIVATE',
       getFoldersByName: childName => ({ hasNext: () => folders.has(childName), next: () => folders.get(childName) }),
       createFolder: childName => { const child = privateFolder(id + ':' + childName, childName, folder); folders.set(childName, child); return child; } };
@@ -175,7 +176,7 @@ function fakeWorkspace() {
     project: '專刊作品 ' + number, advisor: '測試老師', email: 'group' + number + '@example.invalid',
     memberCount: '2', leaderName: '組長' + number, memberName: '組員' + number, legacyTeamId }).group;
   const addItem = (format = 'text', verifyEmail = false, due = result.clock + day, textFields) => staff('catalogSaveItem', { requestId: requestId(),
-    title: '專刊圖文', requirements: '請依照規格繳交。', format, verifyEmail, dueAt: taipeiDue(due), textFields }).item;
+    title: '專刊圖文', requirements: '請依照規格繳交。', format, uploadMode: 'website', verifyEmail, dueAt: taipeiDue(due), textFields }).item;
   const assign = (item, group, reviewerId = 'U05') => {
     staff('catalogAssignReviewer', { itemId: item.id, groupIds: [group.id], reviewerId });
     return staff('catalogBoard').rows.find(row => row.item.id === item.id && row.group.id === group.id);
@@ -190,6 +191,215 @@ function fakeWorkspace() {
   };
   return Object.assign(result, { c, seed, dispatch, call, staff, tokens, addGroup, addItem, assign, share, addTarget });
 }
+
+function driveWorkspace() {
+  const f = fakeWorkspace();
+  const inboxes = new Map(), sources = new Map(), triggers = [];
+  f.c.ScriptApp.getProjectTriggers = () => triggers;
+  f.c.ScriptApp.newTrigger = name => ({ timeBased: () => ({ everyHours: hours => ({ create() {
+    assert.equal(hours, 1);
+    triggers.push({ getHandlerFunction: () => name });
+  } }) }) });
+  const original = f.c.UrlFetchApp.fetch;
+  const reply = (status, result) => ({ getResponseCode: () => status, getContentText: () => JSON.stringify(result) });
+  f.c.UrlFetchApp.fetch = (raw, options) => {
+    const url = new URL(raw);
+    if (!url.pathname.startsWith('/drive/v3/files') || options.headers.Range) return original(raw, options);
+    assert.equal(url.origin, 'https://www.googleapis.com');
+    assert.equal(options.headers.Authorization, 'Bearer FIXTURE_ONLY');
+    const [, , , , id, action, permission] = url.pathname.split('/');
+    const body = options.payload && JSON.parse(options.payload);
+    if (!id && options.method === 'post') {
+      assert.equal(body.writersCanShare, false);
+      const folder = { ...body, id: 'inbox_' + requestId(), ownedByMe: true, trashed: false,
+        permissions: [{ id: 'owner', role: 'owner', type: 'user' }] };
+      inboxes.set(folder.id, folder);
+      return reply(200, folder);
+    }
+    if (!id) {
+      const folder = url.searchParams.get('q').match(/^'([\w-]+)' in parents and trashed = false$/)[1];
+      const files = [...sources.values()].filter(entry => entry.parents[0] === folder && !entry.trashed);
+      return reply(200, { files });
+    }
+    if (action === 'copy') {
+      const source = sources.get(id);
+      const copy = { id: 'copy_' + requestId(), ...body, size: source.size, md5Checksum: source.md5Checksum, ownedByMe: true, shared: false };
+      f.files.set(copy.id, copy);
+      if (f.onCopy) f.onCopy(copy);
+      return reply(200, copy);
+    }
+    const folder = inboxes.get(id);
+    assert.ok(folder);
+    if (f.inboxOffline) return reply(503, {});
+    if (!action) return reply(200, folder);
+    assert.equal(action, 'permissions');
+    if (options.method === 'delete') {
+      assert.notEqual(permission, 'owner');
+      folder.permissions = folder.permissions.filter(p => p.id !== permission);
+      return reply(204);
+    }
+    assert.ok(f.data.Catalog_Targets.some(target => target.Drive_Folder_ID === id));
+    assert.equal(url.searchParams.get('sendNotificationEmail'), 'false');
+    assert.equal(body.type, 'user');
+    assert.equal(body.role, 'writer');
+    if (f.blocked) return reply(403, {});
+    const editor = { ...body, id: requestId() };
+    folder.permissions.push(editor);
+    return reply(200, editor);
+  };
+  const addDriveTarget = (number, format = 'file', verifyEmail = false, allowServiceRequest = false) => {
+    const item = f.staff('catalogSaveItem', { requestId: requestId(), title: '專刊圖文', requirements: '請依規格繳交。',
+      dueAt: taipeiDue(f.clock + day), format, verifyEmail, allowServiceRequest }).item;
+    assert.equal(item.uploadMode, 'drive');
+    const target = f.assign(item, f.addGroup(number));
+    const driveEmail = 'group' + number + '@example.invalid';
+    const share = { targetId: target.id, revision: target.revision, operation: 'copy' };
+    assert.throws(() => f.staff('catalogLink', share, 'U05'), /Google/);
+    const linkToken = new URL(f.staff('catalogLink', { ...share, driveEmail }, 'U05').url).hash.slice(1);
+    return { linkToken, expectedVersion: 0 };
+  };
+  const addFile = (folderUrl, name = 'sample.pdf', size = 15) => {
+    const folder = inboxes.get(folderUrl.split('/').pop());
+    const source = { id: 'source_' + requestId(), parents: [folder.id], owners: [{ emailAddress: folder.permissions[1].emailAddress }],
+      name, size: String(size), md5Checksum: requestId(), version: '1', mimeType: 'application/octet-stream' };
+    sources.set(source.id, source);
+    return source;
+  };
+  return Object.assign(f, { inboxes, sources, triggers, addDriveTarget, addFile });
+}
+
+test('Drive accepts only the verified group folder and archives an immutable set with a retryable receipt', () => {
+  const f = driveWorkspace();
+  const a = f.addDriveTarget('17', 'both', true), b = f.addDriveTarget('18');
+  assert.throws(() => f.call('catalogGuestDrivePrepare', a), /VERIFY_REQUIRED/);
+  f.call('catalogGuestSendCode', a);
+  const code = f.mail[0].text.match(/驗證碼：(\d{6})/)[1];
+  a.guestGrant = f.call('catalogGuestVerify', { ...a, code }).guestGrant;
+  const { folderUrl } = f.call('catalogGuestDrivePrepare', a);
+  const other = f.call('catalogGuestDrivePrepare', b);
+  assert.notEqual(other.folderUrl, folderUrl);
+  assert.equal(f.call('catalogGuestDrivePrepare', a).folderUrl, folderUrl);
+  assert.equal(f.triggers.length, 1);
+  const folder = f.inboxes.get(folderUrl.split('/').pop());
+  assert.equal(folder.permissions[1].emailAddress, 'group17@example.invalid');
+  assert.equal(f.call('catalogGuestDescribe', a).driveEmail, undefined);
+  assert.throws(() => f.call('catalogGuestDriveCheck', a), /尚未看到/);
+  const source = f.addFile(folderUrl, 'photo.jpg', 151 * MiB);
+  f.addFile(folderUrl, 'cover.ai', 1024);
+  f.addFile(other.folderUrl, 'other.pdf');
+  const checked = f.call('catalogGuestDriveCheck', { ...a, folderId: other.folderUrl });
+  assert.equal(checked.files.length, 2);
+  assert.doesNotMatch(JSON.stringify(checked), /source_|other\.pdf|example\.invalid/);
+  const submit = { ...a, requestId: requestId(), text: '作品介紹', signature: checked.signature };
+  assert.throws(() => f.call('catalogGuestDriveSubmit', { ...submit, text: '' }), /INPUT_INVALID/);
+  assert.throws(() => f.call('catalogGuestDriveSubmit', { ...submit, ...b, text: '' }), /DRIVE_CHANGED/);
+  source.version = '2';
+  assert.throws(() => f.call('catalogGuestDriveSubmit', submit), /DRIVE_CHANGED/);
+  submit.signature = f.call('catalogGuestDriveCheck', a).signature;
+  f.writeFailure = 'after';
+  assert.throws(() => f.call('catalogGuestDriveSubmit', submit), /UNAVAILABLE/);
+  assert.equal(f.call('catalogGuestDriveSubmit', submit).receipt.version, 1);
+  assert.equal(f.files.size, 2);
+  assert.equal(folder.permissions.length, 1);
+  assert.equal(f.data.Catalog_Submissions.length, 1);
+  assert.equal(f.ranges.length, 0);
+  assert.throws(() => f.call('catalogGuestDrivePrepare', a), /CLOSED/);
+  const row = f.staff('catalogBoard', {}, 'U05').rows[0];
+  const version = row.versions[0];
+  assert.equal(version.files.length, 2);
+  for (const file of version.files) {
+    assert.ok(file.fileId.startsWith('copy_'));
+    const dl = { recordId: file.id, offset: 0 };
+    assert.equal(f.staff('catalogDownload', dl, 'U05').total, file.fileSize);
+    assert.throws(() => f.staff('catalogDownload', dl, 'U04'), /FORBIDDEN/);
+  }
+  assert.throws(() => f.staff('catalogDownload', { recordId: version.id + ':999', offset: 0 }, 'U05'), /找不到/);
+  f.staff('catalogReview', { targetId: row.id, submissionId: version.id, decision: 'returned', note: '請補件' }, 'U05');
+  a.expectedVersion++;
+  const fresh = f.call('catalogGuestDrivePrepare', a);
+  assert.notEqual(fresh.folderUrl, folderUrl);
+  assert.throws(() => f.call('catalogGuestDriveCheck', a), /尚未看到/);
+  const item = row.item;
+  f.staff('catalogSetItemDeleted', { itemId: item.id, revision: item.revision, confirm: true, deleted: true });
+  assert.equal(f.inboxes.get(fresh.folderUrl.split('/').pop()).permissions.length, 1);
+  const deleted = f.staff('catalogBoard').deletedItems[0];
+  assert.equal(deleted.purgeCounts.attachments, 2);
+  const purge = f.staff('catalogPurgeItem', { itemId: item.id, revision: deleted.revision, confirmation: '永久刪除', trashAttachments: true });
+  assert.equal(purge.driveTrash.trashed, 2);
+  assert.ok(!source.trashed);
+});
+
+test('Drive rejects unsafe files, changed folders and expired links, but website upload stays available', () => {
+  const f = driveWorkspace();
+  const a = f.addDriveTarget('01'), b = f.addDriveTarget('02');
+  const { folderUrl } = f.call('catalogGuestDrivePrepare', a);
+  const entry = f.addFile(folderUrl, 'bad.html');
+  assert.throws(() => f.call('catalogGuestDriveCheck', a), /DRIVE_CHANGED/);
+  entry.name = 'art.pdf';
+  entry.size = 501 * MiB;
+  assert.throws(() => f.call('catalogGuestDriveCheck', a), /500 MB/);
+  entry.size = 3;
+  entry.mimeType = 'application/vnd.google-apps.shortcut';
+  assert.throws(() => f.call('catalogGuestDriveCheck', a), /DRIVE_CHANGED/);
+  entry.mimeType = 'application/pdf';
+  const { signature } = f.call('catalogGuestDriveCheck', a);
+  f.onCopy = () => { entry.version = '2'; };
+  assert.throws(() => f.call('catalogGuestDriveSubmit', { ...a, signature, requestId: requestId() }), /DRIVE_CHANGED/);
+  assert.ok([...f.files.values()].every(file => file.trashed));
+  assert.equal(f.data.Catalog_Submissions.length, 0);
+  f.blocked = true;
+  assert.throws(() => f.call('catalogGuestDrivePrepare', b), /DRIVE_UNAVAILABLE/);
+  const req = { ...b, requestId: requestId(), fileName: 'fallback.zip', fileSize: 2 };
+  assert.equal(f.call('catalogGuestBegin', req).status, 'uploading');
+  f.inboxOffline = true;
+  assert.equal(f.call('catalogGuestChunk', { ...req, start: 0, end: 1, base64: 'QUI=' }).receipt.version, 1);
+  assert.equal(f.data.Catalog_Targets[1].Drive_Close_Pending, true);
+  f.inboxOffline = false;
+  f.clock += day;
+  assert.throws(() => f.call('catalogGuestDrivePrepare', a), /CLOSED/);
+  f.c.expireCatalogDriveFolders_();
+  assert.equal(f.data.Catalog_Targets[1].Drive_Close_Pending, false);
+  assert.equal(f.inboxes.get(folderUrl.split('/').pop()).permissions.length, 1);
+});
+
+test('Drive respects layout selection and only exposes approved multi-file material to the assigned producer', () => {
+  const f = driveWorkspace();
+  f.data.Design_Service_Settings[0] = { Settings_ID: 'SERVICE_DEFAULT', Enabled: true, Eligible_User_IDs: ['U04', 'U05'] };
+  const a = f.addDriveTarget('17', 'file', false, true);
+  assert.throws(() => f.call('catalogGuestDrivePrepare', a), /SERVICE_SELECTION_REQUIRED/);
+  f.call('catalogGuestRequestService', { ...a, memberId: 'U04', requestId: requestId() });
+  const { folderUrl } = f.call('catalogGuestDrivePrepare', a);
+  f.addFile(folderUrl, 'A.ai', 24);
+  f.addFile(folderUrl, 'B.jpg', 8);
+  const { signature } = f.call('catalogGuestDriveCheck', a);
+  f.call('catalogGuestDriveSubmit', { ...a, signature, requestId: requestId() });
+  const [row] = f.staff('catalogBoard').rows;
+  f.staff('catalogReview', { targetId: row.id, submissionId: row.versions[0].id, decision: 'approved' }, 'U05');
+  const [order] = f.staff('catalogBoard').service.cases;
+  f.staff('catalogServiceChange', { operation: 'assign', orderId: order.id, revision: order.revision,
+    requestId: requestId(), ownerId: 'U04', dueAt: taipeiDue(f.clock + day), brief: '測試' });
+  const { files } = f.staff('catalogBoard', {}, 'U04').service.cases[0].material;
+  assert.equal(files.length, 2);
+  files.forEach(file => {
+    assert.equal(file.fileId, undefined);
+    const dl = { orderId: order.id, kind: 'material', recordId: file.id, offset: 0 };
+    assert.equal(f.staff('catalogServiceDownload', dl, 'U04').total, file.fileSize);
+    assert.throws(() => f.staff('catalogServiceDownload', dl, 'U05'), /FORBIDDEN/);
+  });
+});
+
+test('Drive revocation during a server copy blocks the old link and cleans only uncommitted copies', () => {
+  const f = driveWorkspace(), a = f.addDriveTarget('01');
+  const { folderUrl } = f.call('catalogGuestDrivePrepare', a);
+  f.addFile(folderUrl);
+  const { signature } = f.call('catalogGuestDriveCheck', a);
+  const target = f.staff('catalogBoard').rows[0];
+  f.onCopy = () => f.share(target, 'revoke');
+  assert.throws(() => f.call('catalogGuestDriveSubmit', { ...a, signature, requestId: requestId() }), /LINK_INVALID/);
+  assert.ok([...f.files.values()].every(file => file.trashed));
+  assert.equal(f.data.Catalog_Submissions.length, 0);
+  assert.equal(f.inboxes.get(folderUrl.split('/').pop()).permissions.length, 1);
+});
 
 function fundWorkspace() {
   const f = fakeWorkspace();
@@ -638,8 +848,8 @@ test('private files are not accepted via forged IDs, and revocation is checked a
 test('older catalog tables can be read without the new trailing columns', () => {
   const { c } = fakeWorkspace();
   const names = ['Catalog_Items', 'Catalog_Submissions'];
-  const itemHeader = Array.from(c.TABLE_SCHEMAS.Catalog_Items.headers).slice(0, -3);
-  const submissionHeader = Array.from(c.TABLE_SCHEMAS.Catalog_Submissions.headers).slice(0, -1);
+  const itemHeader = Array.from(c.TABLE_SCHEMAS.Catalog_Items.headers).slice(0, 8);
+  const submissionHeader = Array.from(c.TABLE_SCHEMAS.Catalog_Submissions.headers).slice(0, -2);
   const values = [
     { values: [itemHeader, ['old-item', '舊項目', '原有規格', 'text', '', false, 1, '']] },
     { values: [submissionHeader, ['old-submission', 'old-target', '', '', '', 1, '原有文字']] }
@@ -652,6 +862,8 @@ test('older catalog tables can be read without the new trailing columns', () => 
   assert.equal(tables.Catalog_Items[0].Text_Fields, null);
   assert.equal(tables.Catalog_Items[0].Deleted_At, '');
   assert.equal(tables.Catalog_Items[0].Allow_Service_Request, false);
+  assert.equal(c.catalogItemView_({ ...tables.Catalog_Items[0], Format: 'file' }).uploadMode, 'website');
+  assert.equal(tables.Catalog_Submissions[0].Drive_Files, null);
   assert.equal(tables.Catalog_Submissions[0].Text_Content, '原有文字');
   assert.equal(tables.Catalog_Submissions[0].Text_Answers, null);
   values[0].values[1][itemHeader.length] = 'unexpected data without a header';
@@ -664,7 +876,7 @@ test('older catalog tables can be read without the new trailing columns', () => 
 function createServiceIntake(f, number = '18', { verifyEmail = false, allow = false, legacy = '', format = 'text' } = {}) {
   f.data.Design_Service_Settings[0] = { Settings_ID: 'SERVICE_DEFAULT', Enabled: false, Eligible_User_IDs: ['U02', 'U04', 'U05'] };
   const item = f.staff('catalogSaveItem', { requestId: requestId(), title: '專刊圖文', requirements: '請依規格繳交。',
-    dueAt: taipeiDue(f.clock + day), format, verifyEmail, allowServiceRequest: allow }).item;
+    dueAt: taipeiDue(f.clock + day), format, uploadMode: 'website', verifyEmail, allowServiceRequest: allow }).item;
   const target = f.assign(item, f.addGroup(number, legacy));
   const linkToken = f.share(target);
   let guestGrant = '';
@@ -1152,7 +1364,7 @@ test('guest layout separates guidance from the draft and keeps details behind ve
     memberCount: 2, leaderName: '示範組長', memberName: '示範組員' }).group;
   const requirements = '請上傳作品原檔，並填寫 150 字以內的作品介紹。\n\n檔案命名：組別_作品名稱.zip\n如有多張圖片，請和原檔一起打包。';
   const item = f.staff('catalogSaveItem', { requestId: requestId(), title: '專刊作品圖文', requirements, format: 'both',
-    verifyEmail: false, dueAt: taipeiDue(f.clock + 7 * day) }).item;
+    uploadMode: 'website', verifyEmail: false, dueAt: taipeiDue(f.clock + 7 * day) }).item;
   const linkToken = f.share(f.assign(item, group));
   const legacy = f.addTarget('18', 'text', true);
   const fileOnly = f.addTarget('19', 'file', false);
@@ -1318,8 +1530,76 @@ test('guest layout separates guidance from the draft and keeps details behind ve
   }
 });
 
+test('Drive guest on mobile opens a separate tab, preserves form values across modes and confirms the latest files', { timeout: 45000 }, async () => {
+  const f = driveWorkspace(), a = f.addDriveTarget('19', 'both');
+  const { server, url } = await startCatalogServer();
+  let browser;
+  try {
+    browser = await chromium.launch({ executablePath: chromePath, headless: true });
+    const page = await browser.newPage({ viewport: { width: 320, height: 800 }, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(8000);
+    const errors = [], actions = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.context().route('https://drive.google.com/**', route => {
+      assert.equal(route.request().headers().referer, undefined);
+      return route.fulfill({ body: 'Mock Drive' });
+    });
+    await page.route(/https:\/\/script\.(google|googleusercontent)\.com\//, route => {
+      const payload = JSON.parse(route.request().postData());
+      actions.push(payload.action);
+      assert.equal(payload.base64, undefined);
+      return route.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' },
+        body: JSON.stringify(f.dispatch(payload)) });
+    });
+    await page.goto(url + '/catalog-upload.html#' + a.linkToken);
+    await page.getByRole('button', { name: '開始填寫' }).click();
+    const open = page.getByRole('link', { name: '開啟 Google Drive' });
+    await open.waitFor();
+    assert.equal(await page.locator('#file-fields').isVisible(), false);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.locator('#intake-text').fill('保留草稿');
+    await page.getByRole('button', { name: /改用網站上傳/ }).click();
+    assert.equal(await page.locator('#file-fields').isVisible(), true);
+    await page.getByRole('button', { name: '改用 Google Drive' }).click();
+    assert.equal(await page.locator('#intake-text').inputValue(), '保留草稿');
+    const popup = page.waitForEvent('popup');
+    await open.click();
+    const drive = await popup;
+    const folder = await open.getAttribute('href');
+    assert.equal(drive.url(), folder);
+    assert.ok(!folder.includes(a.linkToken));
+    await drive.close();
+    const check = page.getByRole('button', { name: '已上傳，核對附件' });
+    await check.click();
+    await page.getByText(/尚未看到附件/).waitFor();
+    const file = f.addFile(folder, '作品.ai');
+    f.addFile(folder, '原圖.png');
+    await check.click();
+    await page.locator('#confirm-file').waitFor();
+    assert.match(await page.locator('#confirm-file').textContent(), /原圖\.png/);
+    assert.equal(f.data.Catalog_Submissions.length, 0);
+    const send = page.getByRole('button', { name: '送出給形印組' });
+    file.name = '更新.ai';
+    await send.click();
+    await page.getByText(/附件已變更/).waitFor();
+    await open.waitFor();
+    await check.click();
+    await page.locator('#confirm-file').waitFor();
+    assert.match(await page.locator('#confirm-file').textContent(), /更新\.ai/);
+    await send.click();
+    await page.getByText(/已確認收到第 1 版/).waitFor();
+    assert.equal(f.data.Catalog_Submissions[0].Text_Content, '保留草稿');
+    assert.equal(f.data.Catalog_Submissions[0].Drive_Files.length, 2);
+    assert.ok(!actions.includes('catalogGuestChunk'));
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    server.close();
+  }
+});
+
 test('two separate guest pages complete approval and correction and resume a 50 MiB transfer', { timeout: 90000 }, async () => {
-  const f = fakeWorkspace();
+  const f = driveWorkspace();
   const largeName = 'mock-catalog-original.zip';
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-browser-'));
   const synthetic = path.join(dir, largeName);
@@ -1420,9 +1700,15 @@ test('two separate guest pages complete approval and correction and resume a 50 
     await form.getByRole('button', { name: '移除文字欄位 3' }).click();
     await form.getByText('只收附件', { exact: true }).click();
     assert.equal(await textOptions.count(), 0);
+    assert.ok(await form.getByRole('radio', { name: 'Google Drive' }).isChecked());
+    await form.getByText('網站上傳', { exact: true }).click();
+    assert.ok(await form.getByRole('radio', { name: '網站上傳' }).isChecked());
     await form.getByText('只收文字', { exact: true }).click();
+    assert.equal(await form.locator('[name=uploadMode]').count(), 0);
     assert.equal(await textField(0).getByLabel('欄位名稱').inputValue(), '作品介紹');
     await form.getByText('文字與附件', { exact: true }).click();
+    assert.ok(await form.getByRole('radio', { name: '網站上傳' }).isChecked());
+    await form.getByText('Google Drive', { exact: true }).click();
     assert.equal(await textField(1).isVisible(), true);
     assert.equal(await form.locator('[data-catalog-text-field]').count(), 2);
     await textOptions.locator('summary').getByText('2 欄', { exact: true }).waitFor();
@@ -1455,6 +1741,7 @@ test('two separate guest pages complete approval and correction and resume a 50 
     await textField(1).getByLabel('最多字數').fill('12');
     await form.getByRole('button', { name: '儲存', exact: true }).click();
     await admin().getByRole('button', { name: '分配小組', exact: true }).click();
+    assert.equal(f.data.Catalog_Items[0].Upload_Mode, 'drive');
     await form.getByLabel(/17｜單人姓名17/).check();
     await form.getByLabel(/18｜組長姓名18、組員姓名18/).check();
     await form.getByRole('button', { name: '選擇形印組帳號', exact: true }).click();
@@ -1472,6 +1759,9 @@ test('two separate guest pages complete approval and correction and resume a 50 
       const row = caseFor(number);
       await row.locator('summary').first().click();
       await row.getByRole('button', { name: '建立上傳連結', exact: true }).click();
+      await reviewer.getByLabel('小組上傳用的 Google 帳號').fill('group' + number + '@example.invalid');
+      if (number === '17') await reviewer.getByLabel('此組只用網站上傳').check();
+      await reviewer.getByRole('button', { name: '建立並複製連結' }).click();
       const link = await reviewer.getByLabel('專屬上傳連結').inputValue();
       await reviewer.locator('#catalog-link-panel').getByRole('button', { name: '關閉' }).click();
       return new URL(link).hash;
@@ -1488,6 +1778,10 @@ test('two separate guest pages complete approval and correction and resume a 50 
       assert.equal(await guest.locator('#intake-file').isVisible(), false);
       assert.equal(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       await guest.getByRole('button', { name: '開始填寫' }).click();
+      if (index === 1) {
+        await guest.getByRole('link', { name: '開啟 Google Drive' }).waitFor();
+        await guest.getByRole('button', { name: /改用網站上傳/ }).click();
+      }
       const intro = guest.getByLabel('作品介紹', { exact: true });
       const theme = guest.getByLabel('設計理念', { exact: true });
       assert.equal(await guest.locator('#text-fields textarea').count(), 2);
@@ -1553,6 +1847,7 @@ test('two separate guest pages complete approval and correction and resume a 50 
     assert.equal(await guests[1].locator('#due-kind').textContent(), '補件期限');
     assert.equal(await guests[1].locator('#overview-heading').getAttribute('data-tone'), 'warning');
     await guests[1].getByRole('button', { name: '開始補件' }).click();
+    await guests[1].getByRole('button', { name: /改用網站上傳/ }).click();
     await guests[1].getByLabel('作品介紹', { exact: true }).fill('已補攝影者資訊');
     await guests[1].getByLabel('設計理念', { exact: true }).fill('作品使用壓印與留白');
     await guests[1].locator('#intake-file').setInputFiles({ name: 'correction.zip', mimeType: 'application/zip', buffer: Buffer.from('ZIP2') });

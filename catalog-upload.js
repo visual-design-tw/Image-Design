@@ -7,7 +7,7 @@
     const field = id => document.getElementById(id);
     const screens = ['loading', 'unavailable', 'verify', 'overview', 'edit', 'confirm', 'received'];
     const workflowSteps = ['overview', 'edit', 'confirm'];
-    const defaultCaption = '小組專屬的繳交頁面，不需登入。';
+    const defaultCaption = '小組專屬的繳交頁面，不需登入工作台。';
     const dateFormatter = new Intl.DateTimeFormat('zh-TW', {
         timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
         hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
@@ -34,6 +34,17 @@
     let view = 'loading';
     let busy = false;
     let textEntries = [];
+    let websiteFallback = false;
+    let driveSnapshot = null;
+    let driveLoad = 0;
+
+    function driveEnabled() {
+        return model?.uploadMode === 'drive' && model.format !== 'text';
+    }
+
+    function usingDrive() {
+        return driveEnabled() && !websiteFallback;
+    }
 
     function showScreen(name) {
         view = name;
@@ -76,7 +87,7 @@
 
     async function query(action, payload = {}) {
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), action === 'catalogGuestChunk' ? 120000 : 50000);
+        const timeout = setTimeout(() => controller.abort(), ['catalogGuestChunk', 'catalogGuestDriveSubmit'].includes(action) ? 120000 : 50000);
         try {
             const response = await fetch(endpoint, {
                 method: 'POST',
@@ -167,11 +178,63 @@
         field('start-intake').hidden = !data.canSubmit || data.serviceSelectionRequired === true;
         field('start-intake').textContent = latest?.status === 'returned' ? '開始補件' : '開始填寫';
         renderTextFields(data);
-        field('file-fields').hidden = data.format === 'text';
-        field('edit-instructions').textContent = formats[data.format]?.hint || '';
+        renderUploadMode();
         if (keepEditing && data.canSubmit && !data.serviceSelectionRequired && requestId && expectedVersion === (latest?.version || 0)) {
             showConfirmation();
         } else showScreen('overview');
+    }
+
+    function renderUploadMode() {
+        const drive = usingDrive();
+        field('drive-fields').hidden = !drive;
+        field('file-fields').hidden = model.format === 'text' || drive;
+        field('switch-upload').hidden = !driveEnabled();
+        field('switch-upload').textContent = drive ? '改用網站上傳（100 MB 內）' : '改用 Google Drive';
+        field('edit-instructions').textContent = drive
+            ? '在新分頁上傳檔案，完成後回到這裡核對並送出。'
+            : formats[model.format]?.hint || '';
+        field('confirm-inputs').textContent = drive ? '已上傳，核對附件' : '下一步：確認內容';
+        if (drive) field('drive-hint').textContent = '支援 AI、PDF、PSD、INDD、JPG、PNG、TIFF、ZIP。最多 '
+            + model.driveMaxFiles + ' 個檔案，合計 ' + (model.driveMaxBytes / 1048576) + ' MB。';
+    }
+
+    function driveError(error) {
+        if (error.code === 'CATALOG_LINK_INVALID') showInvalid(error.message, false);
+        else if (error.code === 'CATALOG_VERIFY_REQUIRED') {
+            guestGrant = '';
+            showBrief({ title: model.title, groupNumber: model.groupNumber });
+            showScreen('verify');
+            announce('信箱驗證已過期，請再驗證一次。已保留填寫內容。', true);
+        } else if (['CATALOG_CHANGED', 'CATALOG_CLOSED', 'CATALOG_SERVICE_SELECTION_REQUIRED'].includes(error.code)) {
+            showScreen('overview');
+            announce(error.message + ' 請更新收件狀態。', true);
+        } else return false;
+        return true;
+    }
+
+    async function prepareDrive() {
+        if (!usingDrive() || view !== 'edit') return;
+        const load = ++driveLoad;
+        const link = field('drive-open');
+        const status = field('drive-status');
+        link.hidden = true;
+        link.removeAttribute('href');
+        field('drive-retry').hidden = true;
+        status.textContent = '正在準備小組資料夾…';
+        try {
+            const result = await query('catalogGuestDrivePrepare', { expectedVersion: model.latest?.version || 0 });
+            if (load !== driveLoad || view !== 'edit') return;
+            if (!/^https:\/\/drive\.google\.com\/drive\/folders\/[A-Za-z0-9_-]{10,200}$/.test(result?.folderUrl)) {
+                throw new Error('無法確認資料夾，請重試或改用網站上傳。');
+            }
+            link.href = result.folderUrl;
+            link.hidden = false;
+            status.textContent = '使用指定的 Google 帳號，點「新增」上傳檔案。';
+        } catch (error) {
+            if (load !== driveLoad || view !== 'edit' || driveError(error)) return;
+            status.textContent = error.message;
+            field('drive-retry').hidden = false;
+        }
     }
 
     function renderServiceRequest(data) {
@@ -330,7 +393,7 @@
 
     function getInputs() {
         const values = textEntries.map(entry => ({ ...entry.spec, value: textValue(entry) }));
-        const file = model.format === 'text' ? null : field('intake-file').files[0] || null;
+        const file = model.format === 'text' || usingDrive() ? null : field('intake-file').files[0] || null;
         return { values, file };
     }
 
@@ -369,7 +432,7 @@
             if (message && !firstError) firstError = Object.assign(new Error('「' + entry.spec.label + '」' + message), { input: entry.input });
         });
         if (firstError) throw firstError;
-        if (model.format !== 'text' && !file) throw new Error('請先選擇附件。');
+        if (model.format !== 'text' && !usingDrive() && !file) throw new Error('請先選擇附件。');
         if (file && (!/\.(ai|pdf|psd|indd|jpe?g|png|tiff?|zip)$/i.test(file.name) ||
             file.name.length > 180 || file.size < 1 || file.size > model.maxFileBytes)) {
             throw new Error('附件格式或大小不符。請選擇支援的格式，最多 100 MB。');
@@ -378,8 +441,9 @@
 
     function showConfirmation() {
         const { values, file } = getInputs();
-        field('confirm-file').textContent = file ? file.name + '｜' + displaySize(file.size) : '';
-        field('confirm-file-row').hidden = !file;
+        const files = usingDrive() ? driveSnapshot.files : file ? [file] : [];
+        field('confirm-file').textContent = files.map(entry => entry.name + '｜' + displaySize(entry.size)).join('\n');
+        field('confirm-file-row').hidden = !files.length;
         const summary = field('confirm-summary');
         summary.querySelectorAll('[data-confirm-answer]').forEach(row => row.remove());
         values.forEach(answer => {
@@ -445,8 +509,11 @@
             checkInputs(inputs);
             const first = values[0];
             const textAnswers = first && !first.legacy ? values.map(({ id, value }) => ({ id, value })) : undefined;
-            let result = await query('catalogGuestBegin', { requestId, expectedVersion, textAnswers,
-                text: first?.legacy ? first.value : '', fileName: file?.name || '', fileSize: file?.size || 0 });
+            const submission = { requestId, expectedVersion, textAnswers, text: first?.legacy ? first.value : '' };
+            if (usingDrive()) field('progress-title').textContent = '正在保存送審副本';
+            let result = usingDrive()
+                ? await query('catalogGuestDriveSubmit', { ...submission, signature: driveSnapshot.signature })
+                : await query('catalogGuestBegin', { ...submission, fileName: file?.name || '', fileSize: file?.size || 0 });
             if (file && result?.status === 'uploading') {
                 const chunkSize = result.chunkSize;
                 let next = result.nextByte;
@@ -474,6 +541,8 @@
             }
             model = result.intake;
             showBrief(model);
+            driveSnapshot = null;
+            websiteFallback = false;
             requestId = '';
             field('progress-value').value = 100;
             textEntries.forEach(entry => {
@@ -496,6 +565,12 @@
                 announce('信箱驗證已過期，請再驗證一次。已保留文字與檔案。', true);
             } else if (error.code === 'CATALOG_LINK_INVALID') {
                 showInvalid(error.message, false);
+            } else if (error.code === 'CATALOG_DRIVE_CHANGED') {
+                requestId = '';
+                driveSnapshot = null;
+                showScreen('edit');
+                announce(error.message, true);
+                prepareDrive();
             } else {
                 field('check-latest').hidden = false;
                 field('send-intake').textContent = '重試送出';
@@ -520,22 +595,44 @@
         if (requestId && expectedVersion !== (model.latest?.version || 0)) requestId = '';
         announce('');
         showScreen('edit');
+        prepareDrive();
+    });
+    field('drive-retry').addEventListener('click', prepareDrive);
+    field('switch-upload').addEventListener('click', () => {
+        if (busy || !driveEnabled()) return;
+        driveLoad++;
+        websiteFallback = !websiteFallback;
+        driveSnapshot = null;
+        requestId = '';
+        announce('');
+        renderUploadMode();
+        prepareDrive();
     });
     field('intake-file').addEventListener('change', () => {
         requestId = '';
         updateFileSelection();
     });
-    field('details-form').addEventListener('submit', event => {
+    field('details-form').addEventListener('submit', async event => {
         event.preventDefault();
         if (busy || !model?.canSubmit) return;
         try {
             checkInputs(getInputs());
+            if (usingDrive()) {
+                if (field('drive-open').hidden) throw new Error('請先連線到小組資料夾，或改用網站上傳。');
+                lock(true);
+                announce('正在核對 Google Drive 附件…');
+                const result = await query('catalogGuestDriveCheck', { expectedVersion: model.latest?.version || 0 });
+                if (!result?.signature || !result.files?.length) throw new Error('尚未確認附件，請稍後重試。');
+                if (driveSnapshot?.signature !== result.signature) requestId = '';
+                driveSnapshot = result;
+            }
             announce('');
             showConfirmation();
         } catch (error) {
+            if (driveError(error)) return;
             announce(error.message, true);
             error.input?.focus();
-        }
+        } finally { lock(false); }
     });
     field('back-to-overview').addEventListener('click', () => { announce(''); showScreen('overview'); });
     field('back-to-edit').addEventListener('click', () => { announce(''); showScreen('edit'); });

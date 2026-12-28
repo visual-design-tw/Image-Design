@@ -57,6 +57,9 @@ approval, correction history, private download, legacy access cutover, and a
 50 MiB synthetic upload that resumes after a lost acknowledgement. Guest UI
 coverage includes the desktop and 320px layouts, retry on load failure,
 email verification, long filenames, and draft preservation across steps.
+Drive inbox tests mock the Drive v3 REST endpoints for account-only sharing,
+group and version isolation, file changes during confirmation, private copies,
+layout work, link revocation, expiry, retry, and the website upload fallback.
 Nothing is sent to the deployed system. Set `CATALOG_ARTIFACT_DIR` to a folder
 to capture the admin field settings and guest form, overview, and receipt.
 
