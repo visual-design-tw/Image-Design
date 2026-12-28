@@ -1598,6 +1598,98 @@ test('Drive guest on mobile opens a separate tab, preserves form values across m
   }
 });
 
+test('catalog inbox matches the next action to the reviewer, link, selected item and actual deadline', { timeout: 45000 }, async () => {
+  const f = fakeWorkspace();
+  const first = f.addItem();
+  const second = f.staff('catalogSaveItem', { requestId: requestId(), title: '作品原圖', requirements: '請提供原圖',
+    format: 'file', uploadMode: 'drive', verifyEmail: false, dueAt: taipeiDue(f.clock + 3 * day) }).item;
+  const groups = ['01', '02', '03', '04', '05', '06'].map(n => f.addGroup(n));
+  const submit = (group, reviewerId, decision) => {
+    const target = f.assign(first, group, reviewerId);
+    const file = submitServiceMaterial(f, { item: first, guest: { linkToken: f.share(target) } });
+    if (decision) f.staff('catalogReview', { targetId: target.id, submissionId: file.Submission_ID, decision,
+      note: '請補上圖說', correctionDays: 7 }, reviewerId);
+  };
+  submit(groups[0], 'U05');
+  submit(groups[1], 'U01');
+  submit(groups[2], 'U05', 'returned');
+  submit(groups[3], 'U05', 'approved');
+  f.assign(first, groups[4]);
+  f.assign(second, groups[0]);
+  const linked = f.assign(second, groups[5]);
+  f.staff('catalogLink', { targetId: linked.id, revision: linked.revision, operation: 'copy', websiteOnly: true }, 'U05');
+  f.data.Catalog_Items[0].Due_At = new Date(f.clock - day).toISOString();
+  const { server, url } = await startCatalogServer();
+  let browser;
+  try {
+    browser = await chromium.launch({ executablePath: chromePath, headless: true });
+    const page = await browser.newPage({ viewport: { width: 1320, height: 980 }, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(6000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('https://**/*', route => route.abort());
+    await page.goto(url);
+    await page.locator('#login-email').waitFor();
+    await page.evaluate(({ seed, board }) => {
+      authEpoch++;
+      state = seed;
+      normalizeStateSchema();
+      currentUser = state.Users[0];
+      activeWorkspace = 'admin';
+      activeTab = 'catalog';
+      catalogWorkspaceForUser().board = board;
+      renderAll();
+    }, { seed: f.seed, board: f.staff('catalogBoard') });
+    const inbox = page.locator('[data-catalog-workspace]');
+    const rows = inbox.locator('[data-catalog-case]');
+    const filter = key => inbox.locator('[data-catalog-filter="' + key + '"]');
+    const item = inbox.getByLabel('篩選收件項目');
+    const guide = inbox.locator('.catalog-guide h3');
+    const search = inbox.getByRole('searchbox');
+    assert.equal(await rows.count(), 7);
+    assert.equal(await guide.innerText(), '1 組等你審核');
+    await rows.first().getByRole('button', { name: '開始審核' }).click();
+    await inbox.getByRole('button', { name: '返回收件進度', exact: true }).click();
+    assert.ok(await rows.first().locator('.catalog-row-toggle').evaluate(el => el === document.activeElement));
+    await filter('pending').click();
+    assert.equal(await rows.count(), 2);
+    assert.equal(await inbox.getByRole('button', { name: '開始審核' }).count(), 1);
+    await search.fill('01');
+    assert.equal(await guide.innerText(), '等待負責人審核');
+    assert.equal(await inbox.getByRole('button', { name: '開始審核' }).count(), 0);
+    await search.fill('');
+    assert.ok(await search.evaluate(node => node === document.activeElement));
+    await filter('returned').click();
+    assert.equal(await rows.count(), 1);
+    await rows.getByText(/補件至/).waitFor();
+    await filter('closed').click();
+    assert.equal(await rows.count(), 1);
+    assert.equal(await rows.getByRole('button', { name: '建立上傳連結' }).count(), 0);
+    await item.selectOption(second.id);
+    assert.equal(await rows.count(), 2);
+    assert.equal(await guide.innerText(), '1 組待建立連結');
+    assert.equal(await filter('link').locator('span').innerText(), '1');
+    assert.equal(await filter('waiting').locator('span').innerText(), '1');
+    await inbox.getByRole('button', { name: '建立上傳連結' }).click();
+    await inbox.getByRole('button', { name: '取消', exact: true }).click();
+    assert.equal(await item.inputValue(), second.id);
+    await filter('waiting').click();
+    assert.equal(await guide.innerText(), '等待小組上傳');
+    await item.selectOption('');
+    for (const width of [1024, 768, 560, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await rows.first().locator('.catalog-row-toggle').click();
+      assert.ok(await inbox.evaluate(el => el.scrollWidth <= el.clientWidth));
+      await rows.first().getByRole('button', { name: '開始審核' }).click();
+      await inbox.getByRole('button', { name: '取消', exact: true }).click();
+    }
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test('two separate guest pages complete approval and correction and resume a 50 MiB transfer', { timeout: 90000 }, async () => {
   const f = driveWorkspace();
   const largeName = 'mock-catalog-original.zip';
@@ -1653,6 +1745,9 @@ test('two separate guest pages complete approval and correction and resume a 50 
     const manager = await staffPage('U01');
     const admin = () => manager.locator('[data-catalog-workspace]');
     const selectSection = name => admin().getByRole('navigation', { name: '專刊功能' }).getByRole('button', { name, exact: true }).click();
+    await admin().getByRole('heading', { name: '先建立小組名冊' }).waitFor();
+    await admin().getByRole('button', { name: '新增小組', exact: true }).click();
+    await manager.locator('#catalog-editor').getByRole('button', { name: '取消' }).click();
     await selectSection('小組名冊');
     for (const number of ['17', '18']) {
       await admin().getByRole('button', { name: '新增小組', exact: true }).click();
@@ -1749,6 +1844,34 @@ test('two separate guest pages complete approval and correction and resume a 50 
     await form.getByRole('button', { name: '儲存', exact: true }).click();
     await admin().getByText('第 17 組｜單人姓名17', { exact: true }).waitFor();
     assert.equal(f.data.Catalog_Targets.length, 2);
+    const rows = admin().locator('[data-catalog-case]');
+    const search = admin().getByRole('searchbox');
+    await admin().getByText('2 組待建立連結').waitFor();
+    assert.equal(await rows.locator('.catalog-details-body').count(), 0);
+    await rows.first().locator('.catalog-row-toggle').click();
+    await rows.last().locator('.catalog-row-toggle').click();
+    assert.equal(await rows.locator('.catalog-details-body').count(), 1);
+    assert.equal(await rows.first().locator('.catalog-row-toggle').getAttribute('aria-expanded'), 'false');
+    await search.fill('姓名18');
+    assert.equal(await rows.count(), 1);
+    await admin().getByText('1 組待建立連結').waitFor();
+    await admin().locator('[data-catalog-filter="pending"]').click();
+    await admin().getByRole('button', { name: '清除篩選' }).click();
+    assert.equal(await search.inputValue(), '');
+    assert.equal(await rows.count(), 2);
+    assert.equal(await rows.locator('.catalog-details-body').count(), 0);
+    await selectSection('收件進度');
+    for (const width of [1380, 390, 320]) {
+      await manager.setViewportSize({ width, height: 920 });
+      assert.equal(await admin().evaluate(node => node.scrollWidth <= Math.ceil(node.getBoundingClientRect().width)), true);
+      await rows.first().getByRole('button', { name: '建立上傳連結' }).click({ trial: true });
+      if (process.env.CATALOG_ARTIFACT_DIR) {
+        await manager.mouse.move(0, 0);
+        await admin().evaluate(el => el.scrollIntoView({ block: 'start' }));
+        await admin().screenshot({ path: path.join(process.env.CATALOG_ARTIFACT_DIR, 'catalog-inbox-' + width + '.png') });
+      }
+    }
+    await manager.setViewportSize({ width: 1380, height: 960 });
 
     const reviewer = await staffPage('U05');
     await reviewer.getByRole('heading', { name: '我負責的小組' }).waitFor();
@@ -1757,8 +1880,8 @@ test('two separate guest pages complete approval and correction and resume a 50 
     const caseFor = number => reviewer.locator('[data-catalog-case]').filter({ hasText: '第 ' + number + ' 組｜' });
     async function getLink(number) {
       const row = caseFor(number);
-      await row.locator('summary').first().click();
       await row.getByRole('button', { name: '建立上傳連結', exact: true }).click();
+      assert.equal(await reviewer.locator('[data-catalog-case]').count(), 0);
       await reviewer.getByLabel('小組上傳用的 Google 帳號').fill('group' + number + '@example.invalid');
       if (number === '17') await reviewer.getByLabel('此組只用網站上傳').check();
       await reviewer.getByRole('button', { name: '建立並複製連結' }).click();
@@ -1767,6 +1890,8 @@ test('two separate guest pages complete approval and correction and resume a 50 
       return new URL(link).hash;
     }
     const links = [await getLink('17'), await getLink('18')];
+    await caseFor('18').locator('[data-catalog-status="waiting"]').waitFor();
+    assert.equal(await reviewer.getByRole('button', { name: '複製上傳連結', exact: true }).count(), 2);
     const guests = [];
     for (const [index, number] of ['17', '18'].entries()) {
       const guest = await newPage({ guest: true });
@@ -1825,7 +1950,7 @@ test('two separate guest pages complete approval and correction and resume a 50 
     await caseFor('17').locator('[data-catalog-status="pending"]').waitFor();
     for (const [index, number] of ['17', '18'].entries()) {
       const row = caseFor(number);
-      if (await row.getAttribute('open') === null) await row.locator('summary').first().click();
+      await row.locator('.catalog-row-toggle').click();
       await row.getByText('作品原始介紹 ' + number, { exact: true }).waitFor();
       assert.deepEqual(await row.locator('dl dt').allTextContents(), ['作品介紹', '設計理念']);
       if (index === 1) {
@@ -1835,6 +1960,8 @@ test('two separate guest pages complete approval and correction and resume a 50 
       }
       await row.getByRole('button', { name: '開始審核' }).click();
       const review = reviewer.locator('#catalog-editor');
+      await review.getByText('作品原始介紹 ' + number, { exact: true }).waitFor();
+      assert.equal(await review.getByRole('button', { name: '預覽附件' }).count(), 1);
       if (index === 1) await review.getByLabel(/審核意見/).fill('請補上攝影者資訊');
       await review.getByRole('button', { name: index === 0 ? '通過' : '退回補件', exact: true }).click();
       await row.locator(index === 0 ? '[data-catalog-status="approved"]' : '[data-catalog-status="returned"]').waitFor();
