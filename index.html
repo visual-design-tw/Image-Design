@@ -1211,7 +1211,26 @@
         .catalog-state[data-catalog-status=closed] { color: #b02d26; }
         .catalog-detail-label { color: var(--catalog-muted); font-size: 13px; display: inline-flex; gap: 8px; align-items: center; }
         .catalog-detail-label::after { content: ""; width: 7px; height: 7px; margin: 0 3px 3px 0; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
-        .catalog-row-toggle[aria-expanded=true] .catalog-detail-label::after { transform: rotate(225deg); margin-bottom: -3px; }
+        [data-catalog-workspace] [aria-expanded=true] .catalog-detail-label::after { transform: rotate(225deg); margin-bottom: -3px; }
+        .catalog-item-meta { display: flex; flex-wrap: wrap; gap: 3px 12px; font-size: 13px; color: var(--catalog-muted); line-height: 1.6; }
+        .catalog-assignments { margin-top: 14px; border: 1px solid var(--line); border-radius: 15px; }
+        .catalog-assignment-toggle, .catalog-assignment-row { display: flex; align-items: center; justify-content: space-between; gap: 10px 18px; padding: 12px 16px; font-size: 14px; }
+        .catalog-assignment-toggle { width: 100%; min-height: 48px; text-align: left; border-radius: 14px; background: #f5f8fc; }
+        .catalog-assignment-toggle[aria-expanded=true] { border-radius: 14px 14px 0 0; }
+        .catalog-assignment-toggle:hover { background: #edf5ff; }
+        .catalog-assignment-toggle .catalog-detail-label { flex: none; color: var(--catalog-accent); font-weight: 600; }
+        .catalog-assignment-count { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 14px; min-width: 0; }
+        .catalog-assignment-count .catalog-muted, .catalog-assignment-row .catalog-muted { font-size: 13px; }
+        .catalog-assignment-row { border-top: 1px solid var(--line); }
+        .catalog-assignment-row .catalog-state { margin-left: 10px; white-space: nowrap; }
+        .catalog-assignment-actions { display: flex; flex: none; gap: 16px; }
+        .catalog-assignment-actions button { color: var(--catalog-accent); font-size: 13px; font-weight: 600; min-height: 40px; }
+        .catalog-assignment-actions button:hover { box-shadow: inset 0 -2px currentColor; }
+        .catalog-assignment-actions .catalog-unassign { color: #a82520; }
+        .catalog-assignment-actions button:disabled { color: var(--catalog-muted); opacity: .6; box-shadow: none; }
+        @media (max-width: 530px) {
+            body:has([data-catalog-workspace]) #toast-notif[data-type="connection"] { display: none; }
+        }
         .catalog-row > .catalog-button { min-width: 116px; }
         .catalog-details-body { margin-bottom: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; font-size: 13px; background: #fbfbfd; }
         .catalog-facts, .catalog-extra { gap: 6px 18px; flex-wrap: wrap; color: var(--catalog-muted); overflow-wrap: anywhere; }
@@ -1241,6 +1260,10 @@
             .catalog-search { flex: 1 0 200px; }
         }
         @container (max-width: 530px) {
+            .catalog-assignment-toggle, .catalog-assignment-row { padding: 12px; }
+            .catalog-assignment-row { align-items: flex-start; flex-direction: column; gap: 4px; padding-bottom: 4px; }
+            .catalog-assignment-actions { width: 100%; gap: 20px; flex-wrap: wrap; }
+            .catalog-assignment-count { flex-direction: column; }
             .catalog-masthead { padding-top: 14px; }
             .catalog-title { gap: 6px; padding-bottom: 7px; }
             .catalog-title h2 { font-size: 21px; }
@@ -2347,7 +2370,7 @@
         const REMOTE_STATE_CACHE_PREFIX = "shapeprint_remote_state_v1:";
         const REMOTE_STATE_CACHE_MAX_AGE_MS = 8 * 60 * 60 * 1000;
         const REMEMBERED_LOGIN_KEY = "shapeprint_remembered_login_v1";
-        const APP_RELEASE = "2026.12.28-catalog-drive.1";
+        const APP_RELEASE = "2026.12.29-catalog-assignment.1";
         const REMEMBERED_EMAIL_KEY = "shapeprint_remembered_email_v2";
         const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbyfTfGZtJMc8tPEFDW2lqi_11bDQ7B8Pj_4jVBDArX13jYu9ZxomYoCU0SgMbDuqus/exec";
         const ENABLE_DEMO_MODE = false;
@@ -4030,7 +4053,7 @@
 
             if (gasConnectionStatus === "remote") {
                 setTimeout(function() {
-                    showToast("已連線至 GAS 雲端資料庫。", "success");
+                    showToast("已連線至 GAS 雲端資料庫。", "connection");
                 }, 200);
             } else if (isRemoteSyncEnabled() && isFileProtocolMode()) {
                 setTimeout(function() {
@@ -4705,7 +4728,7 @@
             }
             const expectedEpoch = authEpoch;
             const controller = new AbortController();
-            const timeoutMs = isPublicRegistrationRead ? 10000 : /upload|Upload|clearProjectBusinessData|catalogDownload|catalogService(?:Begin|Chunk|Download)|competitionFundPublishAnnouncement|competitionFundAnnouncementPhoto/.test(action) ? 120000 : ['postDiscussionComment', 'configureDesignService', 'claimDesignServiceOrder', 'reviewDesignServiceOrder', 'catalogPurgeItem', 'catalogRetryPurgeAttachments', 'removeUserAccount', 'createAndSendShapePrintInvite', 'createCalendarEvent', 'updateCalendarEvent'].includes(action) ? 90000 : 30000;
+            const timeoutMs = isPublicRegistrationRead ? 10000 : /upload|Upload|clearProjectBusinessData|catalogDownload|catalogService(?:Begin|Chunk|Download)|competitionFundPublishAnnouncement|competitionFundAnnouncementPhoto/.test(action) ? 120000 : ['postDiscussionComment', 'configureDesignService', 'claimDesignServiceOrder', 'reviewDesignServiceOrder', 'catalogPurgeItem', 'catalogRetryPurgeAttachments', 'catalogUnassignReviewer', 'removeUserAccount', 'createAndSendShapePrintInvite', 'createCalendarEvent', 'updateCalendarEvent'].includes(action) ? 90000 : 30000;
             let timeout;
             const operation = async function() {
             let response;
@@ -18991,7 +19014,7 @@
         function createCatalogWorkspaceState() {
             return { owner: '', board: null, loading: false, error: '', busy: false, downloadId: '', section: 'cases',
                 filter: 'all', itemId: '', query: '', form: null, link: null, message: '', warning: false, expandedId: '', deletedItemsOpen: false,
-                serviceRetry: new Map(), serviceProgress: '', serviceTargetId: '' };
+                assignmentItemId: '', serviceRetry: new Map(), serviceProgress: '', serviceTargetId: '' };
         }
 
         function catalogWorkspaceForUser() {
@@ -19048,6 +19071,7 @@
                 rememberBoardLoad(view, revision);
                 if (view.itemId && !board.rows.some(row => row.item.id === view.itemId)) view.itemId = '';
                 if (!board.rows.some(row => row.id === view.expandedId)) view.expandedId = '';
+                if (!board.items?.some(item => item.id === view.assignmentItemId)) view.assignmentItemId = '';
                 if ((!board.manager && view.section !== 'service') || (view.section === 'service' && !board.service)) view.section = 'cases';
             } catch (error) {
                 if (catalogWorkspace === view && !error.sessionExpired) view.error = catalogStaffError(error);
@@ -19167,6 +19191,9 @@
                 if (!Array.isArray(data.deletedItems)) return;
                 record = (kind === 'delete-item' ? data.items : data.deletedItems).find(item => item.id === id);
                 if (!record || (kind === 'purge-item' && (!record.purgeCounts || record.hasServiceHistory))) return;
+            } else if (kind === 'unassign') {
+                if (!row?.canUnassign || view.loading) return;
+                record = row;
             } else if (kind === 'assign') {
                 record = row;
                 values = { itemId: row?.item.id || id || view.itemId || data.items[0]?.id || '', reviewerId: row?.reviewerId || '', groupIds: [] };
@@ -19209,7 +19236,8 @@
             view.form = view.link = null;
             view.message = '';
             drawCatalogWorkspace();
-            const previous = catalogCaseToggleFor(targetId) || document.querySelector('.catalog-nav [aria-pressed="true"]');
+            const previous = catalogCaseToggleFor(targetId) || document.querySelector('.catalog-assignment-toggle[aria-expanded=true]')
+                || document.querySelector('.catalog-nav [aria-pressed="true"]');
             previous?.focus({ preventScroll: true });
             previous?.scrollIntoView({ block: 'nearest' });
         }
@@ -19394,7 +19422,7 @@
                         <div class="catalog-format-options">${catalogFormats.map(option => `<label class="catalog-format-option text-sm font-semibold">
                             <input id="catalog-format-${option.id}" type="radio" name="format" value="${option.id}" ${values.format === option.id ? 'checked' : ''} onchange="catalogDraftChange(this)"><span>${option.name}</span>
                         </label>`).join('')}</div></fieldset>`
-                        : `<p class="flex flex-wrap items-center gap-2 text-sm font-semibold">收件格式 <span class="catalog-chip">${catalogFormatLabel(record.format)}</span>${values.format !== 'text' ? `<span class="catalog-chip">${values.uploadMode === 'drive' ? 'Google Drive' : '網站上傳'}</span>` : ''}<span class="text-xs font-normal catalog-muted">已分配，格式固定</span></p>`}
+                        : `<p class="flex flex-wrap items-center gap-2 text-sm font-semibold">收件格式 <span class="catalog-chip">${catalogFormatLabel(record.format)}</span>${values.format !== 'text' ? `<span class="catalog-chip">${values.uploadMode === 'drive' ? 'Google Drive' : '網站上傳'}</span>` : ''}<span class="text-xs font-normal catalog-muted">曾分配，格式固定</span></p>`}
                     ${formatEditable && values.format !== 'text' ? `<fieldset class="min-w-0"><legend class="mb-1.5 text-sm font-semibold">附件上傳方式</legend>
                         <div class="catalog-format-options catalog-upload-options">${[['drive', 'Google Drive'], ['website', '網站上傳']].map(([mode, label]) => `<label class="catalog-format-option text-sm font-semibold">
                             <input type="radio" name="uploadMode" value="${mode}" ${values.uploadMode === mode ? 'checked' : ''} onchange="catalogDraftChange(this)"><span>${label}</span>
@@ -19432,15 +19460,30 @@
                         ? '項目會移到「已刪除項目」，原本的上傳連結立即失效。已繳交的資料、附件和審核紀錄都會保留。'
                         : '項目與原有紀錄會回到收件清單，截止時間不變。舊連結不會恢復，如需分享，請建立新連結。'}</p>`;
                 buttons = `<button type="submit" class="catalog-button ${deleting ? 'catalog-button-danger' : 'catalog-button-primary'}">${deleting ? '確認刪除' : '確認復原'}</button>`;
+            } else if (kind === 'unassign') {
+                title = '取消第 ' + escapeHtml(record.group.number) + ' 組的分配？';
+                fields = `<div class="catalog-break"><p class="font-semibold">${escapeHtml(record.item.title)}</p>
+                    <p class="text-sm catalog-muted">${escapeHtml(catalogRosterName(record.group))} ・ 審核人：${escapeHtml(record.reviewerName || '查無帳號')}</p></div>
+                    <p class="text-sm">此組會從收件進度移除${record.linkStatus === 'active' ? '，原連結將停用' : ''}${record.hasDriveFolder ? '，並撤回 Google Drive 上傳資料夾的共用權限' : ''}。${record.versions.length ? '已繳資料和審核紀錄會保留。' : ''}</p>
+                    <p class="text-sm catalog-muted">若只想更換審核人，請用「改派審核人」。</p>`;
+                buttons = '<button type="submit" class="catalog-button catalog-button-danger">確認取消分配</button>';
             } else if (kind === 'assign') {
                 title = record ? '改派審核人' : '分配審核人';
-                const openGroups = data.groups.filter(group => !data.rows.some(row => row.item.id === values.itemId && row.group.id === group.id));
+                const assigned = new Set(data.rows.filter(row => row.item.id === values.itemId).map(row => row.group.id));
+                const openGroups = data.groups.filter(group => !assigned.has(group.id));
+                const retained = new Set((data.unassigned || []).filter(entry => entry.itemId === values.itemId && entry.hasSubmissions).map(entry => entry.groupId));
                 const names = data.reviewers.filter(reviewer => !record?.group.legacyTeamId || reviewer.legacyTeamId !== record.group.legacyTeamId);
-                fields = `${record ? `<p class="text-sm catalog-muted">第 ${escapeHtml(record.group.number)} 組｜${escapeHtml(record.item.title)}。既有上傳連結與紀錄不變。</p>`
-                    : catalogField('收件項目', catalogSelect('itemId', data.items.map(item => ({ id: item.id, name: item.title })), values.itemId, 'catalog-assign-item'))}
-                    ${record ? '' : `<fieldset><legend class="mb-1.5 text-sm font-semibold">要分配的小組（可複選）</legend>
-                        <div class="max-h-44 space-y-1 overflow-auto rounded-xl border border-[#E4E8EE] p-2">${openGroups.length ? openGroups.map(group => `<label class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-[#F4F7FC]"><input type="checkbox" name="groupIds" value="${escapeHtml(group.id)}" ${values.groupIds.includes(group.id) ? 'checked' : ''} onchange="catalogDraftChange(this)"><span class="catalog-break">${escapeHtml(group.number + '｜' + catalogRosterName(group))}</span></label>`).join('') : '<p class="p-2 text-sm catalog-muted">此項目的小組已分配完畢。</p>'}</div></fieldset>`}
-                    ${catalogField('審核人', catalogSelect('reviewerId', names, values.reviewerId, 'catalog-reviewer', '選擇形印組帳號'))}`;
+                fields = record ? `<div class="catalog-break"><p class="font-semibold">第 ${escapeHtml(record.group.number)} 組｜${escapeHtml(catalogRosterName(record.group))}</p>
+                    <p class="text-sm catalog-muted">${escapeHtml(record.item.title)} ・ 既有上傳連結與紀錄不變。</p></div>`
+                    : catalogField('收件項目', catalogSelect('itemId', data.items.map(item => ({ id: item.id, name: item.title })), values.itemId, 'catalog-assign-item'));
+                if (!record && !openGroups.length) {
+                    fields += '<p class="text-sm catalog-muted">此項目的小組已分配完畢。</p>';
+                    buttons = catalogButton('管理分配', "showCatalogAssignments('" + escapeInlineJsString(values.itemId) + "')", true);
+                } else {
+                    if (!record) fields += `<fieldset><legend class="mb-1.5 text-sm font-semibold">要分配的小組（可複選）</legend>
+                        <div class="max-h-44 space-y-1 overflow-auto rounded-xl border border-[#E4E8EE] p-2">${openGroups.map(group => `<label class="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-[#F4F7FC]"><input type="checkbox" name="groupIds" value="${escapeHtml(group.id)}" ${values.groupIds.includes(group.id) ? 'checked' : ''} onchange="catalogDraftChange(this)"><span class="catalog-break">${escapeHtml(group.number + '｜' + catalogRosterName(group))}${retained.has(group.id) ? '（保留原繳交紀錄）' : ''}</span></label>`).join('')}</div></fieldset>`;
+                    fields += catalogField('審核人', catalogSelect('reviewerId', names, values.reviewerId, 'catalog-reviewer', '選擇形印組帳號'));
+                }
             } else if (kind === 'review') {
                 title = '審核繳交資料';
                 fields = `<p class="catalog-break text-sm font-semibold">第 ${escapeHtml(record.group.number)} 組｜${escapeHtml(catalogRosterName(record.group))} ・ ${escapeHtml(record.item.title)}</p>
@@ -19483,7 +19526,7 @@
             }
             return `<section id="catalog-editor" class="catalog-surface border-[#CFE1FA]"><h3 class="mb-4 text-lg font-bold" tabindex="-1">${title}</h3>
                 <form onsubmit="submitCatalogEditor(event)" aria-busy="${view.busy || view.loading}"><fieldset ${view.busy || view.loading ? 'disabled' : ''} class="min-w-0 space-y-3">${fields}
-                    <div class="flex flex-wrap justify-end gap-2">${catalogButton('取消', 'closeCatalogEditor()')}
+                    <div class="flex flex-wrap justify-end gap-2">${catalogButton(kind === 'unassign' ? '返回' : '取消', 'closeCatalogEditor()')}
                         ${buttons || `<button type="submit" class="catalog-button catalog-button-primary">${kind === 'mode' ? '確認切換' : '儲存'}</button>`}</div>
                 </fieldset></form></section>`;
         }
@@ -19577,6 +19620,71 @@
             return { title, hint, html };
         }
 
+        function showCatalogAssignments(itemId, toggle = false) {
+            const view = catalogWorkspaceForUser();
+            if (!view.board?.manager || view.busy || !view.board.items.some(item => item.id === itemId)) return;
+            view.form = null;
+            view.message = '';
+            view.section = 'items';
+            view.assignmentItemId = toggle && view.assignmentItemId === itemId ? '' : itemId;
+            drawCatalogWorkspace();
+            document.getElementById('catalog-toggle-' + itemId)?.focus({ preventScroll: toggle });
+        }
+
+        function catalogAssignmentRow(row, disabled) {
+            const id = escapeInlineJsString(row.id);
+            const step = catalogCaseStep(row);
+            const blocked = row.canUnassign === false;
+            return `<li class="catalog-assignment-row" data-catalog-assignment="${escapeHtml(row.id)}">
+                <div class="min-w-0 catalog-break">
+                    <strong>第 ${escapeHtml(row.group.number)} 組｜${escapeHtml(catalogRosterName(row.group))}</strong>
+                    <span class="catalog-state" data-catalog-status="${escapeHtml(step.key)}">${escapeHtml(step.label)}</span>
+                    <p class="catalog-muted">審核人：${escapeHtml(row.reviewerName || '查無帳號')}${row.reviewerAvailable ? '' : '（請改派）'}</p>
+                    ${blocked ? '<p class="catalog-muted">取消分配前，請先結案或取消代做。</p>' : ''}
+                </div>
+                <div class="catalog-assignment-actions">
+                    <button type="button" onclick="openCatalogEditor('assign','${id}')" ${disabled ? 'disabled' : ''}>改派審核人</button>
+                    ${blocked ? `<button type="button" onclick="catalogChooseSection('service','${id}')" ${disabled ? 'disabled' : ''}>查看代做案件</button>`
+                        : row.canUnassign ? `<button type="button" class="catalog-unassign" onclick="openCatalogEditor('unassign','${id}')" ${disabled ? 'disabled' : ''}>取消分配</button>` : ''}
+                </div>
+            </li>`;
+        }
+
+        function catalogItemMarkup(item, rows, view) {
+            const { board } = view;
+            const id = escapeInlineJsString(item.id);
+            const disabled = view.busy || view.loading;
+            const expanded = view.assignmentItemId === item.id;
+            const remaining = board.groups.length - rows.length;
+            const reviewers = new Map(rows.map(row => [row.reviewerId, row.reviewerAvailable ? row.reviewerName : '需改派']));
+            const names = Array.from(reviewers.values()).slice(0, 2).join('、') + (reviewers.size > 2 ? ' 等 ' + reviewers.size + ' 人' : '');
+            const panelId = 'catalog-assignments-' + escapeHtml(item.id);
+            return `<article class="py-3" data-catalog-item="${escapeHtml(item.id)}">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div class="min-w-0"><h4 class="catalog-break font-semibold">${escapeHtml(item.title)}</h4>
+                        <p class="catalog-item-meta"><span>${catalogDateLabel(item.dueAt)} 截止</span><span>${catalogFormatLabel(item.format)}</span>
+                            ${item.format === 'text' ? '' : `<span>${item.uploadMode === 'drive' ? 'Google Drive' : '網站上傳'}</span>`}
+                            ${item.textFields?.length ? `<span>${item.textFields.length} 個文字欄位</span>` : ''}
+                            <span>${item.verifyEmail ? '依小組信箱設定驗證' : '專屬連結繳交'}</span></p></div>
+                    <div class="flex flex-wrap gap-2">
+                        ${catalogButton('編輯', "openCatalogEditor('item','" + id + "')", false, view.busy)}
+                        ${remaining > 0 ? catalogButton('分配小組', "openCatalogEditor('assign','" + id + "')", false, disabled) : ''}
+                        ${Array.isArray(board.deletedItems) ? `<button type="button" class="catalog-button catalog-button-danger" onclick="openCatalogEditor('delete-item','${id}')" ${view.busy ? 'disabled' : ''}>刪除</button>` : ''}
+                    </div>
+                </div>
+                ${rows.length ? `<div class="catalog-assignments">
+                    <button type="button" id="catalog-toggle-${escapeHtml(item.id)}" class="catalog-assignment-toggle" aria-expanded="${expanded}" aria-controls="${panelId}"
+                        onclick="showCatalogAssignments('${id}',true)">
+                        <span class="catalog-assignment-count"><strong>已分配 ${rows.length} 組${remaining > 0 ? ' · 未分配 ' + remaining + ' 組' : ''}</strong>
+                            <span class="catalog-muted catalog-break">審核人：${escapeHtml(names)}</span></span>
+                        <span class="catalog-detail-label">${expanded ? '收合' : '管理分配'}</span>
+                    </button>
+                    <ul id="${panelId}" ${expanded ? '' : 'hidden'}>${expanded ? rows.sort((a, b) => a.group.number.localeCompare(b.group.number, 'zh-TW', { numeric: true }))
+                        .map(row => catalogAssignmentRow(row, disabled)).join('') : ''}</ul>
+                </div>` : `<p class="mt-3 text-sm catalog-muted">${board.groups.length ? '尚未分配小組' : '請先到「小組名冊」新增小組。'}</p>`}
+            </article>`;
+        }
+
         function renderCatalogWorkspace(container) {
             const view = catalogWorkspaceForUser();
             const board = view.board;
@@ -19613,12 +19721,14 @@
                         `<article class="flex flex-wrap items-center justify-between gap-3 py-3"><div class="min-w-0"><h4 class="catalog-break font-semibold">${escapeHtml(group.number + '｜' + catalogRosterName(group))}</h4><p class="catalog-break text-sm catalog-muted">${Number(group.memberCount) === 2 ? '兩人一組' : '一人一組'} ・ 指導老師：${escapeHtml(group.advisor)}</p></div>
                         ${catalogButton('編輯', "openCatalogEditor('group','" + escapeInlineJsString(group.id) + "')", false, view.busy)}</article>`).join('') : '<p class="py-3 text-sm catalog-muted">尚未建立小組。先新增名冊，再分配收件。</p>'}</div></section>`;
             } else if (view.section === 'items') {
-                content = `<section class="catalog-surface"><div class="flex flex-wrap items-center justify-between gap-3"><div><h3 class="text-lg font-bold">收件項目</h3><p class="text-sm catalog-muted">只要設定一次規格，就能分配給多個小組。</p></div>
+                const assignments = new Map();
+                board.rows.forEach(row => {
+                    if (!assignments.has(row.item.id)) assignments.set(row.item.id, []);
+                    assignments.get(row.item.id).push(row);
+                });
+                content = `<section class="catalog-surface"><div class="flex flex-wrap items-center justify-between gap-3"><div><h3 class="text-lg font-bold">收件項目</h3><p class="text-sm catalog-muted">展開「管理分配」可查看小組、改派或取消分配。</p></div>
                     ${catalogButton('建立收件項目', "openCatalogEditor('item')", true, view.busy)}</div>
-                    <div class="mt-4 divide-y divide-[#E4E8EE]">${board.items.length ? board.items.map(item => `<article class="flex flex-wrap items-center justify-between gap-3 py-3"><div class="min-w-0"><h4 class="catalog-break font-semibold">${escapeHtml(item.title)}</h4><p class="text-sm catalog-muted">${catalogDateLabel(item.dueAt)} 截止 ・ ${catalogFormatLabel(item.format)}${item.format === 'text' ? '' : item.uploadMode === 'drive' ? ' ・ Google Drive' : ' ・ 網站上傳'}${item.textFields?.length ? ' ・ ' + item.textFields.length + ' 個文字欄位' : ''} ・ ${item.verifyEmail ? '依小組信箱設定驗證' : '專屬連結繳交'}</p></div>
-                        <div class="flex flex-wrap gap-2">${catalogButton('編輯', "openCatalogEditor('item','" + escapeInlineJsString(item.id) + "')", false, view.busy)}
-                        ${catalogButton('分配小組', "openCatalogEditor('assign','" + escapeInlineJsString(item.id) + "')", false, view.busy || !board.groups.length)}
-                        ${Array.isArray(board.deletedItems) ? `<button type="button" class="catalog-button catalog-button-danger" onclick="openCatalogEditor('delete-item','${escapeInlineJsString(item.id)}')" ${view.busy ? 'disabled' : ''}>刪除</button>` : ''}</div></article>`).join('') : '<p class="py-3 text-sm catalog-muted">尚未有收件項目。</p>'}</div>
+                    <div class="mt-4 divide-y divide-[#E4E8EE]">${board.items.length ? board.items.map(item => catalogItemMarkup(item, assignments.get(item.id) || [], view)).join('') : '<p class="py-3 text-sm catalog-muted">尚未有收件項目。</p>'}</div>
                     ${board.deletedItems?.length ? `<details class="mt-4 rounded-2xl border border-[#E4E8EE] bg-[#F7F7FA] px-3" ${view.deletedItemsOpen ? 'open' : ''} ontoggle="catalogWorkspaceForUser().deletedItemsOpen = this.open">
                         <summary class="cursor-pointer py-3 text-sm font-semibold">已刪除項目（${board.deletedItems.length}）</summary>
                         <div class="divide-y divide-[#E4E8EE]">${board.deletedItems.map(item => `<article class="flex flex-wrap items-center justify-between gap-2 border-t border-[#E4E8EE] py-3">
@@ -19795,7 +19905,7 @@
                 if (view === catalogWorkspace && !error.sessionExpired) {
                     view.warning = true;
                     view.message = catalogStaffError(error);
-                    if (['catalogSetItemDeleted', 'catalogPurgeItem', 'catalogServiceCreate', 'catalogServiceChange'].includes(action) && /^CATALOG_CHANGED:/.test(error.message || '')) {
+                    if (['catalogAssignReviewer', 'catalogUnassignReviewer', 'catalogSetItemDeleted', 'catalogPurgeItem', 'catalogServiceCreate', 'catalogServiceChange'].includes(action) && /^CATALOG_CHANGED:/.test(error.message || '')) {
                         view.form = null;
                         refresh = true;
                     }
@@ -19909,12 +20019,18 @@
             } else if (kind === 'delete-item' || kind === 'restore-item') {
                 action = 'catalogSetItemDeleted';
                 payload = { itemId: record.id, revision: record.revision, deleted: kind === 'delete-item', confirm: true };
+            } else if (kind === 'unassign') {
+                action = 'catalogUnassignReviewer';
+                payload = { targetId: record.id, revision: record.revision, submissionId: record.versions[0]?.id || '', status: record.status, confirm: true };
             } else if (kind === 'assign') {
                 action = 'catalogAssignReviewer';
                 payload = { ...values, targetId: record?.id, revision: record?.revision };
                 if (!record && !values.groupIds.length) {
                     view.message = '請至少選擇一個要分配的小組。'; view.warning = true; drawCatalogWorkspace(); return;
                 }
+                if (!record) payload.restoreRevisions = Object.fromEntries((view.board.unassigned || [])
+                    .filter(entry => entry.itemId === values.itemId && values.groupIds.includes(entry.groupId))
+                    .map(entry => [entry.groupId, entry.revision]));
             } else if (kind === 'review') {
                 const decision = event.submitter?.value;
                 if (!['approved', 'returned'].includes(decision)) return;
@@ -19940,6 +20056,13 @@
                     || JSON.stringify(data.item.textFields.map(({ label, minChars, maxChars }) => ({ label, minChars, maxChars }))) !== JSON.stringify(payload.textFields))) {
                     throw new Error('尚未確認文字欄位已儲存。請保留設定，確認雲端已更新後重試。');
                 }
+                if (kind === 'unassign') {
+                    if (data.unassigned !== true || data.targetId !== record.id) throw new Error('尚未確認取消分配，請重新整理確認。');
+                    view.form = null;
+                    view.board.rows = view.board.rows.filter(row => row.id !== record.id);
+                    view.message = '已取消第 ' + record.group.number + ' 組的分配' + (record.linkStatus === 'active' ? '，原連結已停用' : '') + '。可從「分配小組」重新加入。';
+                    return;
+                }
                 if (action === 'catalogPurgeItem') {
                     applyCatalogPurgeReceipt(data, view, payload.itemId, payload.trashAttachments);
                     return;
@@ -19958,7 +20081,7 @@
                     : data.submission.mailStatus === 'no-email' ? '審核已儲存；名冊未登記信箱，請複製專屬連結通知小組。'
                     : '審核已儲存，通知信未確認寄出。請複製連結手動通知。'
                     : '已更新工作台開放對象，沒有刪除任何帳號或資料。';
-                if (kind === 'assign') {
+                if (kind === 'assign' && (!record || view.section !== 'items')) {
                     view.section = 'cases';
                     view.filter = 'all';
                     view.itemId = values.itemId;
@@ -21424,6 +21547,7 @@
             const toastText = document.getElementById('toast-notif-text');
 
             if (toast && toastText) {
+                toast.dataset.type = type;
                 toastText.textContent = message;
                 toast.className = "fixed bottom-6 right-6 z-[100] bg-[#1D1D1F] text-white px-5 py-3 rounded-2xl shadow-xl flex items-center gap-2 text-xs font-medium transition-all duration-300 translate-y-0 opacity-100";
                 

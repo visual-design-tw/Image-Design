@@ -792,6 +792,92 @@ test('a roster without an email uses its private link and reports review results
   assert.equal(f.call('catalogGuestDescribe', { linkToken }).latest.status, 'approved');
 });
 
+function unassignRequest(row) {
+  return { targetId: row.id, revision: row.revision, submissionId: row.versions[0]?.id || '', status: row.status, confirm: true };
+}
+
+test('catalog assignment cancellation is scoped, manager-only, retryable and preserves review history on restoration', () => {
+  const f = fakeWorkspace(), a = f.addTarget();
+  const other = f.assign(a.item, f.addGroup('18'));
+  const otherLink = f.share(other);
+  const current = () => f.staff('catalogBoard').rows.find(row => row.id === a.target.id);
+  const cancel = request => f.staff('catalogUnassignReviewer', request);
+  const initial = unassignRequest(current());
+  assert.throws(() => f.staff('catalogUnassignReviewer', initial, 'U05'), /FORBIDDEN/);
+  assert.throws(() => cancel({ ...initial, confirm: false }), /確認/);
+  assert.throws(() => cancel({ ...initial, revision: 1 }), /CATALOG_CHANGED/);
+  f.call('catalogGuestBegin', { linkToken: a.linkToken, requestId: requestId(), text: '保留這份原稿', expectedVersion: 0 });
+  assert.throws(() => cancel(initial), /CATALOG_CHANGED/);
+  const pending = unassignRequest(current());
+  f.staff('catalogReview', { targetId: pending.targetId, submissionId: pending.submissionId, decision: 'approved', note: '已確認' }, 'U05');
+  assert.throws(() => cancel(pending), /CATALOG_CHANGED/);
+  const row = current(), request = unassignRequest(row);
+  f.writeFailure = 'after';
+  assert.throws(() => cancel(request), /TEST_RESPONSE_LOST/);
+  const writes = f.cloudWrites;
+  assert.deepEqual(cancel(request), { targetId: row.id, unassigned: true });
+  assert.equal(f.cloudWrites, writes);
+  const board = f.staff('catalogBoard');
+  assert.deepEqual(board.rows.map(entry => entry.id), [other.id]);
+  assert.deepEqual(f.staff('catalogBoard', {}, 'U05').unassigned, []);
+  assert.deepEqual(f.staff('catalogBoard', {}, 'U05').rows.map(entry => entry.id), [other.id]);
+  assert.equal(f.call('catalogGuestDescribe', { linkToken: otherLink }).verified, true);
+  assert.throws(() => f.call('catalogGuestDescribe', a), /CATALOG_LINK_INVALID/);
+  assert.throws(() => f.share(row, 'copy', 'U01'), /FORBIDDEN/);
+  assert.throws(() => f.staff('catalogServiceCreate', { ...request, sourceId: pending.submissionId, requestId: requestId() }), /CATALOG_CHANGED/);
+  assert.throws(() => f.staff('catalogAssignReviewer', { ...request, reviewerId: 'U04' }), /CATALOG_CHANGED/);
+  const batch = { itemId: a.item.id, groupIds: [a.group.id], reviewerId: 'U05' };
+  assert.throws(() => f.staff('catalogAssignReviewer', batch), /CATALOG_CHANGED/);
+  assert.deepEqual(board.unassigned, [{ itemId: a.item.id, groupId: a.group.id, revision: request.revision + 1, hasSubmissions: true }]);
+  f.staff('catalogAssignReviewer', { ...batch, reviewerId: 'U04', restoreRevisions: { [a.group.id]: board.unassigned[0].revision } });
+  const restored = current();
+  assert.equal(restored.id, row.id);
+  assert.equal(restored.reviewerId, 'U04');
+  assert.equal(restored.linkStatus, 'inactive');
+  assert.deepEqual(restored.versions, row.versions);
+  assert.equal(f.data.Catalog_Targets.length, 2);
+  assert.throws(() => cancel(request), /CATALOG_CHANGED/);
+  assert.notEqual(f.share(restored), a.linkToken);
+  assert.throws(() => f.call('catalogGuestDescribe', a), /CATALOG_LINK_INVALID/);
+});
+
+test('catalog assignment cancellation revokes Drive access without deleting files and stops if Drive is unavailable', () => {
+  const f = driveWorkspace(), a = f.addDriveTarget('17');
+  const { folderUrl } = f.call('catalogGuestDrivePrepare', a);
+  const source = f.addFile(folderUrl);
+  const folder = f.inboxes.get(folderUrl.split('/').pop());
+  const request = unassignRequest(f.staff('catalogBoard').rows[0]);
+  f.inboxOffline = true;
+  assert.throws(() => f.staff('catalogUnassignReviewer', request), /Drive/);
+  assert.equal(f.staff('catalogBoard').rows[0].linkStatus, 'active');
+  assert.equal(folder.permissions.length, 2);
+  f.inboxOffline = false;
+  f.staff('catalogUnassignReviewer', request);
+  assert.deepEqual(folder.permissions.map(p => p.role), ['owner']);
+  assert.ok(f.sources.has(source.id));
+  assert.equal(f.data.Catalog_Targets[0].Drive_Email, '');
+  assert.equal(f.data.Catalog_Targets[0].Drive_Folder_ID, '');
+  assert.throws(() => f.call('catalogGuestDriveCheck', a), /CATALOG_LINK_INVALID/);
+});
+
+test('catalog assignment cancellation blocks a live layout order and an in-flight site upload cannot submit after cancellation', () => {
+  const f = fakeWorkspace(), a = createServiceIntake(f, '18', { allow: true });
+  const request = unassignRequest(f.staff('catalogBoard').rows[0]);
+  f.call('catalogGuestRequestService', { ...a.guest, memberId: 'U05', requestId: requestId() });
+  assert.equal(f.staff('catalogBoard').rows[0].canUnassign, false);
+  assert.throws(() => f.staff('catalogUnassignReviewer', request), /代做/);
+  const order = f.staff('catalogBoard').service.cases[0];
+  f.staff('catalogServiceChange', { operation: 'cancel', orderId: order.id, revision: order.revision, requestId: requestId(), confirm: true });
+  f.staff('catalogUnassignReviewer', unassignRequest(f.staff('catalogBoard').rows[0]));
+  assert.equal(f.staff('catalogBoard').service.cases[0].status, 'cancelled');
+  const b = f.addTarget('17', 'file');
+  const begin = { linkToken: b.linkToken, requestId: requestId(), expectedVersion: 0, fileName: 'sample.zip', fileSize: 2 };
+  f.call('catalogGuestBegin', begin);
+  f.onChunk = () => f.staff('catalogUnassignReviewer', unassignRequest(f.staff('catalogBoard').rows[0]));
+  assert.throws(() => f.call('catalogGuestChunk', { ...begin, start: 0, end: 1, base64: 'QUI=' }), /CATALOG_LINK_INVALID/);
+  assert.equal(f.data.Catalog_Submissions.length, 0);
+});
+
 test('a reassigned reviewer loses access, reviews are single-use, and correction preserves both versions', () => {
   const f = fakeWorkspace(), a = f.addTarget();
   const send1 = { linkToken: a.linkToken, requestId: requestId(), text: '第一版', expectedVersion: 0 };
@@ -1591,6 +1677,95 @@ test('Drive guest on mobile opens a separate tab, preserves form values across m
     assert.equal(f.data.Catalog_Submissions[0].Text_Content, '保留草稿');
     assert.equal(f.data.Catalog_Submissions[0].Drive_Files.length, 2);
     assert.ok(!actions.includes('catalogGuestChunk'));
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    server.close();
+  }
+});
+
+test('catalog assignment UI lists each group, reassigns, confirms cancellation and restores the same submission', { timeout: 45000 }, async () => {
+  const f = fakeWorkspace();
+  f.seed.Users.find(user => user.User_ID === 'U01').Name = '陳組長';
+  f.seed.Users.find(user => user.User_ID === 'U05').Name = '林子晴';
+  const item = f.addItem();
+  const two = f.assign(item, f.addGroup('02'), 'U01');
+  const one = f.assign(item, f.addGroup('01'), 'U05');
+  const linkToken = f.share(one);
+  f.call('catalogGuestBegin', { linkToken, requestId: requestId(), text: '交件內容', expectedVersion: 0 });
+  const original = clone(f.data.Catalog_Submissions);
+  const { server, url } = await startCatalogServer();
+  let browser;
+  try {
+    browser = await chromium.launch({ executablePath: chromePath, headless: true });
+    const page = await browser.newPage({ viewport: { width: 1320, height: 980 }, reducedMotion: 'reduce' });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.setDefaultTimeout(6000);
+    await page.route('https://**/*', route => route.abort());
+    await page.route(/https:\/\/script\.(google|googleusercontent)\.com\//, async route => {
+      const req = route.request();
+      const response = req.method() === 'POST' ? f.dispatch(JSON.parse(req.postData()))
+        : f.c.doGet({ parameter: Object.fromEntries(new URL(req.url()).searchParams) });
+      await route.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(response) });
+    });
+    await page.addInitScript(({ profile, sessionToken }) => localStorage.setItem('shapeprint_auth_session_v1',
+      JSON.stringify({ userId: profile.User_ID, profile, workspace: 'admin', sessionToken })), { profile: f.seed.Users[0], sessionToken: f.tokens.U01 });
+    await page.goto(url);
+    await page.locator('#navigation-list').getByRole('button', { name: '專刊收件', exact: true }).click();
+    const board = page.locator('[data-catalog-workspace]');
+    const button = (name, scope = board) => scope.getByRole('button', { name, exact: true });
+    const itemPanel = board.locator('[data-catalog-item]');
+    const toggle = itemPanel.locator('.catalog-assignment-toggle');
+    const rows = itemPanel.locator('[data-catalog-assignment]');
+    const form = board.locator('#catalog-editor');
+    await button('收件項目').click();
+    await toggle.getByText('已分配 2 組').waitFor();
+    assert.match(await toggle.innerText(), /陳組長、林子晴/);
+    assert.equal(await rows.count(), 0);
+    await toggle.click();
+    assert.equal(await rows.first().getAttribute('data-catalog-assignment'), one.id);
+    assert.match(await rows.first().innerText(), /審核人：林子晴/);
+    assert.match(await rows.last().innerText(), /審核人：陳組長/);
+    for (const width of [1320, 390, 320]) {
+      await page.setViewportSize({ width, height: 920 });
+      assert.ok(await board.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      assert.ok(await button('取消分配', rows.first()).isVisible());
+      if (process.env.CATALOG_ARTIFACT_DIR) {
+        await board.screenshot({ path: path.join(process.env.CATALOG_ARTIFACT_DIR, 'catalog-assignments-' + width + '.png') });
+      }
+    }
+    await button('改派審核人', rows.first()).click();
+    await button('林子晴', form).click();
+    await button('陳組長', form).click();
+    await button('儲存', form).click();
+    await rows.first().getByText('審核人：陳組長').waitFor();
+    assert.equal(f.call('catalogGuestDescribe', { linkToken }).latest.status, 'pending');
+    await button('取消分配', rows.first()).click();
+    await form.getByRole('heading', { name: '取消第 01 組的分配？' }).waitFor();
+    await button('返回', form).click();
+    assert.equal(await rows.count(), 2);
+    assert.ok(await toggle.evaluate(el => el === document.activeElement));
+    await button('取消分配', rows.first()).click();
+    await button('確認取消分配', form).click();
+    await toggle.getByText(/已分配 1 組.*未分配 1 組/).waitFor();
+    assert.equal(await rows.count(), 1);
+    assert.equal(await rows.first().getAttribute('data-catalog-assignment'), two.id);
+    assert.throws(() => f.call('catalogGuestDescribe', { linkToken }), /CATALOG_LINK_INVALID/);
+    await button('分配小組', itemPanel).click();
+    await form.getByLabel(/01｜.*保留原繳交紀錄/).check();
+    await button('選擇形印組帳號', form).click();
+    await button('林子晴', form).click();
+    await button('儲存', form).click();
+    await board.locator('[data-catalog-case]').first().waitFor();
+    assert.deepEqual(f.data.Catalog_Submissions, original);
+    assert.equal(f.data.Catalog_Targets.length, 2);
+    assert.equal(f.staff('catalogBoard', {}, 'U05').rows[0].id, one.id);
+    await button('分配審核').click();
+    await button('管理分配', form).click();
+    assert.equal(await rows.count(), 2);
+    await toggle.click();
+    assert.equal(await rows.count(), 0);
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

@@ -1,5 +1,11 @@
 # GAS Backend
 
+## 2026.12.29-catalog-assignment.1 專刊分配管理
+
+- 先更新既有 GAS Web App 的 `Code.gs`，再發布 `index.html`。無新增授權或工作表欄位，不必初始化資料。
+- 組長可從「收件項目 → 管理分配」逐組改派或取消。改派保留連結；取消會撤回待繳資料夾共用並停用舊連結，未結案的代做須先完成或取消。若 Drive 無法確認撤權，請重試，勿直接修改試算表。
+- 取消後保留 `Catalog_Targets` 的原列、版本與代做歷史，以空白 `Reviewer_ID` 代表未分配，不再出現在收件進度中。從「分配小組」重新加入時沿用紀錄，對外須另建新連結。曾分配過的收件格式仍固定。
+
 ## 2026.12.28-catalog-drive.1 專刊附件上傳
 
 - 先更新既有 GAS Web App，再一起發布 `index.html`、`catalog-upload.html`、`catalog-upload.js`、`catalog-upload.css`。沿用原有 OAuth 範圍，確認 Drive API、Sheets API 及安裝時間觸發器的權限可用。讀取相容舊表頭，相關資料表下次寫入時才補上選用欄位，不用清空或重新初始化。

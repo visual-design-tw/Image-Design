@@ -39,7 +39,7 @@ var AUTH_SESSION_MAX_PER_USER = 5;
 var AUTH_LOGIN_MAX_ATTEMPTS = 5;
 var AUTH_LOGIN_LOCKOUT_SECONDS = 10 * 60;
 var MIN_PASSWORD_LENGTH = 8;
-var APP_RELEASE = '2026.12.28-catalog-drive.1';
+var APP_RELEASE = '2026.12.29-catalog-assignment.1';
 var executionConfig_;
 var lockedWorkspace_;
 var clientBuildsHeatmap_ = false;
@@ -10460,6 +10460,7 @@ function dispatchCatalogAction_(action, payload) {
     catalogPurgeItem: handleCatalogPurgeItem_,
     catalogRetryPurgeAttachments: handleCatalogRetryPurgeAttachments_,
     catalogAssignReviewer: handleCatalogAssignReviewer_,
+    catalogUnassignReviewer: handleCatalogUnassignReviewer_,
     catalogLink: handleCatalogLink_,
     catalogReview: handleCatalogReview_,
     catalogDownload: handleCatalogDownload_,
@@ -10677,6 +10678,7 @@ function catalogTargetView_(target, group, item, submissions, users, actor) {
     revision: target.Revision, reviewerId: target.Reviewer_ID, reviewerName: reviewer ? reviewer.Name : '',
     reviewerAvailable: eligible, assignedToMe: assigned,
     canShare: eligible && (assigned || actor.Role === 'SuperAdmin'),
+    hasDriveFolder: actor.Role === 'SuperAdmin' && Boolean(target.Drive_Folder_ID),
     driveEmail: assigned || actor.Role === 'SuperAdmin' ? target.Drive_Email || '' : '',
     canReview: assigned && Boolean(latest && latest.Status === 'pending'),
     linkStatus: activeLink ? 'active' : target.Link_Key ? 'expired' : 'inactive',
@@ -10709,7 +10711,8 @@ function handleCatalogBoard_(payload) {
   var tables = readCatalogServiceData_(manager);
   var groups = tables.Catalog_Roster;
   var items = tables.Catalog_Items.filter(function(item) { return !item.Deleted_At; });
-  var assignedItems = new Set(tables.Catalog_Targets.map(function(target) { return target.Item_ID; }));
+  var lockedItems = new Set(tables.Catalog_Targets.map(function(target) { return target.Item_ID; }));
+  var unassigned = [];
   var groupsById = catalogIndex_(groups, 'Group_ID');
   var itemsById = catalogIndex_(items, 'Item_ID');
   var submissionsByTarget = catalogVersionIndex_(tables.Catalog_Submissions, 'Target_ID');
@@ -10731,15 +10734,22 @@ function handleCatalogBoard_(payload) {
     var versions = submissionsByTarget.get(target.Target_ID) || [];
     // A producer can be responsible for an order without being its intake reviewer.
     if (!contexts.has(target.Target_ID)) contexts.set(target.Target_ID, { target: target, group: group, item: item, versions: versions });
+    // Keep the original target for submission and service history, but not in anyone's inbox.
+    if (!target.Reviewer_ID) {
+      if (manager) unassigned.push({ itemId: target.Item_ID, groupId: target.Group_ID, revision: target.Revision,
+        hasSubmissions: versions.length > 0 });
+      return null;
+    }
     if (!manager && (target.Reviewer_ID !== auth.actor.User_ID || !catalogIsEligibleReviewer_(auth.actor, group))) return null;
     return catalogTargetView_(target, group, item, versions, auth.users, auth.actor);
   }).filter(Boolean);
   return Object.assign({
     manager: manager,
     rows: rows,
+    unassigned: unassigned,
     service: catalogServiceBoard_(tables, auth, rows, contexts),
     groups: manager ? groups.map(catalogGroupView_) : [],
-    items: manager ? items.map(function(item) { return catalogItemView_(item, assignedItems.has(item.Item_ID)); }) : [],
+    items: manager ? items.map(function(item) { return catalogItemView_(item, lockedItems.has(item.Item_ID)); }) : [],
     deletedItems: deletedItems.map(function(item) {
       var counts = purgeCounts.get(item.Item_ID);
       return { id: item.Item_ID, title: item.Title, revision: item.Revision, deletedAt: item.Deleted_At,
@@ -10835,6 +10845,7 @@ function catalogServiceBoard_(tables, auth, rows, contexts) {
     var active = cases.find(catalogServiceActive_);
     var latest = active || cases[cases.length - 1];
     row.serviceStatus = latest?.Status || '';
+    row.canUnassign = manager && !active;
     row.canCreateService = manager && !(row.group.legacyTeamId && row.group.legacyTeamId === actor.Team_ID)
       && !active && row.versions[0]?.status === 'approved';
   });
@@ -10891,7 +10902,7 @@ function writeCatalogServiceOrder_(tables, ctx, users, results) {
 
 function catalogServiceSource_(tables, payload) {
   var ctx = catalogTargetContext_(tables, payload.targetId);
-  if (!ctx || ctx.versions[0]?.Status !== 'approved' || ctx.versions[0].Submission_ID !== payload.sourceId) {
+  if (!ctx || !ctx.target.Reviewer_ID || ctx.versions[0]?.Status !== 'approved' || ctx.versions[0].Submission_ID !== payload.sourceId) {
     throw new Error('CATALOG_CHANGED: 請重新載入，並確認小組最新素材已通過審核。');
   }
   return ctx;
@@ -11061,12 +11072,11 @@ function handleCatalogSaveGroup_(payload) {
   var writes = { Catalog_Roster: existing ? groups.map(function(group) { return group.Group_ID === id ? next : group; }) : groups.concat([next]) };
   var linksRevoked = 0;
   if (existing && existing.Contact_Email !== email) {
-    writes.Catalog_Targets = tables.Catalog_Targets.map(function(target) {
-      if (target.Group_ID !== id || !target.Link_Key) return target;
+    writes.Catalog_Targets = tables.Catalog_Targets;
+    tables.Catalog_Targets.forEach(function(target) {
+      if (target.Group_ID !== id || !target.Link_Key) return;
       linksRevoked++;
-      catalogCloseDriveFolder_(target);
-      target.Drive_Email = '';
-      return Object.assign({}, target, { Link_Key: '', Link_Expires: 0, Revision: target.Revision + 1 });
+      catalogRevokeTargetLink_(target);
     });
   }
   writeCatalogTables_(writes);
@@ -11102,7 +11112,7 @@ function handleCatalogSaveItem_(payload) {
   var fieldsLocked = tables.Catalog_Targets.some(function(target) { return target.Item_ID === id; });
   var configChanged = existing && (existing.Format !== format || catalogUploadMode_(existing) !== mode || JSON.stringify(currentFields) !== JSON.stringify(textFields));
   if (fieldsLocked && configChanged) {
-    throw new Error('CATALOG_CHANGED: 此項目已分配給小組，不能更改收件格式、上傳方式或文字欄位。');
+    throw new Error('CATALOG_CHANGED: 此項目曾分配給小組，不能更改收件格式、上傳方式或文字欄位。');
   }
   if ((!existing || existing.Due_At !== due) && (Date.parse(due) <= Date.now() || Date.parse(due) > Date.now() + 366 * CATALOG_DAY_MS)) {
     throw new Error('截止時間須晚於現在，且在一年以內。');
@@ -11139,9 +11149,7 @@ function handleCatalogSetItemDeleted_(payload) {
   if (payload.deleted) {
     tables.Catalog_Targets.forEach(function(target) {
       if (target.Item_ID !== item.Item_ID || (!target.Link_Key && !target.Link_Expires)) return;
-      catalogCloseDriveFolder_(target);
-      target.Drive_Email = '';
-      Object.assign(target, { Link_Key: '', Link_Expires: 0, Revision: target.Revision + 1 });
+      catalogRevokeTargetLink_(target);
       writes.Catalog_Targets = tables.Catalog_Targets;
     });
   }
@@ -11272,7 +11280,7 @@ function handleCatalogAssignReviewer_(payload) {
   if (!isShapePrintUser_(reviewer) || reviewer.Status !== 'Active') throw new Error('請選擇可使用的形印組帳號。');
   if (payload.targetId) {
     var context = catalogTargetContext_(tables, payload.targetId);
-    if (!context) throw new Error('找不到這筆收件分配。');
+    if (!context || !context.target.Reviewer_ID) throw new Error('CATALOG_CHANGED: 找不到這筆收件分配。');
     var target = context.target;
     if (!catalogIsEligibleReviewer_(reviewer, context.group)) throw new Error('不可將自己的畢製小組交由自己審核。');
     if (target.Reviewer_ID === reviewer.User_ID) return { assignedCount: 1 };
@@ -11290,12 +11298,41 @@ function handleCatalogAssignReviewer_(payload) {
     if (!group) throw new Error('有小組已不存在，請重新載入名冊。');
     if (!catalogIsEligibleReviewer_(reviewer, group)) throw new Error('有小組是這位審核人的畢製組別，請改派其他組員。');
     var existing = targets.find(function(row) { return row.Item_ID === item.Item_ID && row.Group_ID === groupId; });
-    if (existing && existing.Reviewer_ID !== reviewer.User_ID) throw new Error('小組已分配給其他審核人，請從個別小組調整。');
+    if (existing && !existing.Reviewer_ID) {
+      // Only a fresh selection may reactivate a cancelled assignment, never an old batch retry.
+      catalogAssertRevision_(existing, payload.restoreRevisions?.[groupId]);
+      existing.Reviewer_ID = reviewer.User_ID;
+      existing.Revision += 1;
+    }
+    if (existing && existing.Reviewer_ID !== reviewer.User_ID) throw new Error('CATALOG_CHANGED: 小組已分配給其他審核人，請從個別小組調整。');
     if (!existing) targets.push({ Target_ID: 'PCT_' + catalogIdPart_(), Item_ID: item.Item_ID, Group_ID: groupId,
       Reviewer_ID: reviewer.User_ID, Link_Key: '', Link_Expires: 0, Revision: 1 });
   });
   writeCatalogTables_({ Catalog_Targets: targets });
   return { assignedCount: ids.length };
+}
+
+function handleCatalogUnassignReviewer_(payload) {
+  requireCatalogStaff_(payload, true);
+  if (payload.confirm !== true) throw new Error('請先確認取消分配。');
+  var tables = readCatalogTables_(['Catalog_Roster', 'Catalog_Items', 'Catalog_Targets', 'Catalog_Submissions', 'Catalog_Service_Orders'], true);
+  var context = catalogTargetContext_(tables, payload.targetId);
+  if (!context) throw new Error('CATALOG_CHANGED: 這筆收件分配已不存在。');
+  var target = context.target;
+  var receipt = { targetId: target.Target_ID, unassigned: true };
+  if (!target.Reviewer_ID && target.Revision === payload.revision + 1) return receipt;
+  catalogAssertRevision_(target, payload.revision);
+  var latest = context.versions[0];
+  if (!target.Reviewer_ID || (latest?.Submission_ID || '') !== payload.submissionId || (latest?.Status || 'waiting') !== payload.status) {
+    throw new Error('CATALOG_CHANGED: 收件狀態已更新，請重新確認後再取消分配。');
+  }
+  if (tables.Catalog_Service_Orders.some(function(order) { return order.Target_ID === target.Target_ID && catalogServiceActive_(order); })) {
+    throw new Error('CATALOG_CHANGED: 此組有進行中的代做案件，請先結案或取消代做。');
+  }
+  catalogRevokeTargetLink_(target);
+  target.Reviewer_ID = '';
+  writeCatalogTables_({ Catalog_Targets: tables.Catalog_Targets });
+  return receipt;
 }
 
 function catalogSecret_(create) {
@@ -11344,10 +11381,15 @@ function catalogTargetContext_(tables, targetId) {
 }
 
 function requireCatalogTargetAccess_(context, actor, onlyAssigned) {
-  if (!context || (actor.Role !== 'SuperAdmin' || onlyAssigned) &&
+  if (!context || !context.target.Reviewer_ID || (actor.Role !== 'SuperAdmin' || onlyAssigned) &&
     (actor.User_ID !== context.target.Reviewer_ID || !catalogIsEligibleReviewer_(actor, context.group))) {
     throw new Error('FORBIDDEN: 只能操作分配給您的專刊收件。');
   }
+}
+
+function catalogRevokeTargetLink_(target) {
+  catalogCloseDriveFolder_(target);
+  Object.assign(target, { Drive_Email: '', Link_Key: '', Link_Expires: 0, Revision: target.Revision + 1 });
 }
 
 function handleCatalogLink_(payload) {
@@ -11360,9 +11402,7 @@ function handleCatalogLink_(payload) {
   if (payload.operation === 'revoke') {
     if (!target.Link_Key) return { linkStatus: 'inactive' };
     catalogAssertRevision_(target, payload.revision);
-    catalogCloseDriveFolder_(target);
-    target.Drive_Email = '';
-    Object.assign(target, { Link_Key: '', Link_Expires: 0, Revision: target.Revision + 1 });
+    catalogRevokeTargetLink_(target);
     writeCatalogTables_({ Catalog_Targets: tables.Catalog_Targets });
     return { linkStatus: 'inactive' };
   }
