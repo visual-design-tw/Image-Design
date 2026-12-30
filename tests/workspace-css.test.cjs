@@ -35,7 +35,33 @@ test('workspace layout loads from static CSS under the Pages subdirectory withou
     assert.equal(await page.locator('#dashboard-section').isVisible(), false);
     assert.equal(await page.locator('#login-email').evaluate(input => getComputedStyle(input).paddingLeft), '16px');
     await page.locator('#login-email').focus();
-    await page.waitForFunction(() => getComputedStyle(document.getElementById('login-email')).borderColor === 'rgb(0, 102, 204)');
+    const fusion = 'rgb(29, 29, 31)';
+    assert.equal(await page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(245, 245, 247)');
+    for (const selector of ['.topbar-status .fusion-lockup', '.fusion-poster .fusion-art']) {
+      assert.ok(await page.locator(selector).evaluate(img => img.complete && img.naturalWidth > 0), selector);
+    }
+    const poster = page.locator('.fusion-poster .fusion-art');
+    assert.equal(await poster.getAttribute('src'), './assets/fusion/FUSION_KeyVisual.svg');
+    assert.equal(await poster.evaluate(img => getComputedStyle(img).filter), 'grayscale(1)');
+    assert.equal(await poster.evaluate(img => getComputedStyle(img).objectFit), 'cover');
+    await page.waitForFunction(color => getComputedStyle(document.getElementById('login-email')).borderColor === color, fusion);
+    assert.equal(await page.locator('#btn-login-submit').evaluate(el => getComputedStyle(el).backgroundColor), fusion);
+    const frame = page.locator('.fusion-poster');
+    assert.equal(await frame.locator(':scope > *').count(), 1);
+    assert.equal((await frame.textContent()).trim(), '');
+    assert.equal(await frame.evaluate(el => getComputedStyle(el).overflow), 'hidden');
+    for (const width of [1440, 876, 875, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await frame.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished)));
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      const panel = await frame.boundingBox();
+      const art = await poster.boundingBox();
+      assert.ok(art.y < panel.y && art.y + art.height > panel.y + panel.height);
+      assert.ok(art.x < panel.x && art.x + art.width > panel.x + panel.width);
+      if (width === 1440) assert.equal(panel.width, 490);
+      if (width <= 875) assert.equal(panel.height, 104);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     await page.evaluate(seed => {
       authEpoch++;
@@ -56,7 +82,7 @@ test('workspace layout loads from static CSS under the Pages subdirectory withou
       await settings.click();
       const dialog = page.locator('#design-service-settings-modal');
       const save = dialog.getByRole('button', { name: '儲存設定' });
-      assert.equal(await save.evaluate(button => getComputedStyle(button).backgroundColor), 'rgb(0, 102, 204)');
+      assert.equal(await save.evaluate(button => getComputedStyle(button).backgroundColor), fusion);
       assert.equal(await dialog.evaluate(el => getComputedStyle(el).backdropFilter), 'blur(4px)');
       const bounds = await dialog.locator(':scope > div').boundingBox();
       assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width);

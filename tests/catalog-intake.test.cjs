@@ -1509,6 +1509,8 @@ test('guest layout separates guidance from the draft and keeps details behind ve
       'desktop uses aligned summary and workflow cards');
     assert.ok(facts.x > identity.x + identity.width, 'desktop shows deadline and format next to the title');
     assert.equal(await desktop.locator('body').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(245, 245, 247)');
+    assert.ok(await desktop.locator('.brand .fusion-lockup').evaluate(img => img.complete && img.naturalWidth > 0));
+    assert.equal(await desktop.getByRole('button', { name: '開始填寫' }).evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(29, 29, 31)');
     await assertActiveStep(desktop, 'overview');
     assert.equal(await desktop.locator('#intake-text').isVisible(), false);
     if (process.env.CATALOG_ARTIFACT_DIR) {
