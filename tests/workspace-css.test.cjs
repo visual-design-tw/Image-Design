@@ -32,6 +32,7 @@ test('workspace layout loads from static CSS under the Pages subdirectory withou
     assert.equal(style.status(), 200);
     assert.match(style.headers()['content-type'], /^text\/css/);
     await page.locator('#login-email').waitFor();
+    await page.locator('#boot-loader').waitFor({ state: 'hidden' });
     assert.equal(await page.locator('#dashboard-section').isVisible(), false);
     assert.equal(await page.locator('#login-email').evaluate(input => getComputedStyle(input).paddingLeft), '16px');
     await page.locator('#login-email').focus();
@@ -54,14 +55,36 @@ test('workspace layout loads from static CSS under the Pages subdirectory withou
       await page.setViewportSize({ width, height: 900 });
       await frame.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished)));
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      const panel = await frame.boundingBox();
-      const art = await poster.boundingBox();
+      // Measure in the same frame: resizing around the breakpoint can scroll the focused field.
+      const [panel, art, content, footer] = await page.evaluate(() =>
+        ['.fusion-poster', '.fusion-poster .fusion-art', '#auth-section > div', '#auth-section > footer']
+          .map(selector => document.querySelector(selector).getBoundingClientRect().toJSON()));
       assert.ok(art.y < panel.y && art.y + art.height > panel.y + panel.height);
       assert.ok(art.x < panel.x && art.x + art.width > panel.x + panel.width);
-      if (width === 1440) assert.equal(panel.width, 490);
-      if (width <= 875) assert.equal(panel.height, 104);
+      assert.equal(panel.x, 0);
+      assert.ok(footer.y >= content.y + content.height);
+      if (width > 875) {
+        assert.ok(panel.width > width / 2 && panel.width <= content.x);
+        assert.ok(panel.y + panel.height >= footer.y + footer.height - 1);
+      } else {
+        assert.equal(panel.width, width);
+        assert.ok(panel.height >= 112 && content.y >= panel.y + panel.height);
+      }
     }
     await page.setViewportSize({ width: 1440, height: 900 });
+    await page.mouse.move(180, 250);
+    assert.equal(await frame.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
+    assert.equal(await poster.evaluate(img => getComputedStyle(img).translate), 'none');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.waitForFunction(() => matchMedia('(prefers-reduced-motion: no-preference)').matches);
+    await page.mouse.move(230, 260);
+    await page.waitForFunction(() => !!document.querySelector('.fusion-poster').style.getPropertyValue('--drift-x'), null, { timeout: 2000 });
+    await page.mouse.move(1100, 260);
+    await frame.evaluate(el => Promise.allSettled(el.getAnimations({ subtree: true }).map(a => a.finished)));
+    assert.equal(await poster.evaluate(img => getComputedStyle(img).clipPath), 'none');
+    assert.equal(await frame.evaluate(el => getComputedStyle(el, '::after').content), 'none');
+    assert.equal(await frame.locator('[data-part]').count(), 22);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
 
     await page.evaluate(seed => {
       authEpoch++;

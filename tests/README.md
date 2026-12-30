@@ -24,6 +24,16 @@ on GitHub Pages, and the catalog and upload pages have separate styles.
 under the GitHub Pages subdirectory and validates login and workbench styles
 without any external network requests.
 
+## FUSION Motion
+
+Publish `assets/fusion/motion.js` with the workspace, stylesheet, and existing
+SVG artwork. The inert template in `index.html` groups the original print in
+paint order for both file previews and Pages; the caliper jaw and screw slot
+have separate transforms. Keep the static print as the reduced-motion fallback.
+Run `node --test tests/fusion-motion.test.cjs` with Playwright and Chrome to check
+assembly, independent depth, login rejection, slow sync, and motion preferences
+with a simulated account and no external requests.
+
 ## Account Removal
 
 `node --test tests/account-removal.test.cjs` checks the account roster confirmation,

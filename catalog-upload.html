@@ -9,8 +9,10 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
     <title>專刊收件｜聚變・116級 畢業製作</title>
     <link rel="icon" type="image/svg+xml" href="./assets/fusion/mark.svg">
-    <link rel="stylesheet" href="./catalog-upload.css?v=fusion-2">
-    <script defer src="./catalog-upload.js?v=catalog-drive-1"></script>
+    <link rel="stylesheet" href="./catalog-upload.css?v=fusion-3">
+    <link rel="stylesheet" href="./assets/fusion/transfer.css?v=1">
+    <script defer src="./assets/fusion/transfer.js?v=1"></script>
+    <script defer src="./catalog-upload.js?v=catalog-drive-2"></script>
 </head>
 <body>
     <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -149,7 +151,7 @@
                             <input type="file" id="intake-file" accept=".ai,.pdf,.psd,.indd,.jpg,.jpeg,.png,.tif,.tiff,.zip" aria-describedby="file-hint" data-lock>
                             <label class="file-button" id="file-button-label" for="intake-file">選擇檔案</label>
                         </div>
-                        <p class="quiet file-hint" id="file-hint">支援 AI、PDF、PSD、INDD、JPG、PNG、TIFF、ZIP，最多 100 MB。多份檔案請先打包成一個 ZIP。</p>
+                        <p class="quiet file-hint" id="file-hint">可拖入一個檔案，最多 100 MB。支援 AI、PDF、PSD、INDD、JPG、PNG、TIFF、ZIP。多份檔案請先打包成一個 ZIP。</p>
                     </div>
                     <button type="button" id="switch-upload" data-lock hidden>改用網站上傳</button>
                     <div class="actions">
@@ -178,7 +180,7 @@
 
             <section id="screen-received" class="screen" aria-labelledby="received-title" hidden>
                 <div class="state-heading" data-tone="success">
-                    <span class="state-icon"><svg class="icon" aria-hidden="true"><use href="#icon-check"/></svg></span>
+                    <span class="state-icon"><svg class="icon receipt-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l5 5"/><path d="M9 17L20 6"/></svg></span>
                     <div><p class="kicker">收件完成</p><h2 id="received-title" tabindex="-1">資料已送出</h2><p class="quiet">形印組已收到，接下來會審核你的資料。</p></div>
                 </div>
                 <div class="receipt">

@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const http = require('node:http');
+const { createSiteServer } = require('./site-test-server.cjs');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
@@ -142,7 +142,7 @@ async function clientTests() {
 }
 
 async function browserTests() {
-  const server = http.createServer((req, res) => { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(fs.readFileSync(path.join(root, 'large-upload.html'))); });
+  const server = createSiteServer((req, res) => { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(fs.readFileSync(path.join(root, 'large-upload.html'))); });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true });
   const syntheticDir = fs.mkdtempSync(path.join(os.tmpdir(), 'image-design-speed-fixture-'));
@@ -171,12 +171,14 @@ async function browserTests() {
       await page.locator('#submit-button').click(); await page.waitForFunction(() => document.getElementById('transfer-statistics').textContent.includes('已確認 2 MB'));
       await page.waitForTimeout(1200); const text = await page.locator('#transfer-statistics').innerText(); assert.match(text, /平均/); assert.match(text, /預估剩餘約/);
       assert.equal(await page.locator('#upload-submit-icon .managed-icon-spinner').count(), 1); assert.equal(await page.locator('#upload-file').isDisabled(), true);
+      assert.equal(await page.locator('#progress-value').evaluate(node => node.style.getPropertyValue('--gear-angle')), '14.4deg');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false); await page.screenshot({ path: path.join(artifactDir, 'upload-speed-mobile.png') });
     });
     await test('50 MiB browser transfer preserves contiguous ranges, valid byte lengths and explicit completion', async () => {
       await page.evaluate(() => { window.close = () => {}; }); release(); await page.waitForFunction(() => document.getElementById('submit-label').textContent === '已完成');
       assert.equal(ranges.length, 8); let next = 0; for (const r of ranges) { assert.equal(r.start, next); assert.equal(r.bytes, r.end - r.start + 1); assert.ok(r.bytes <= 8 * MiB); next = r.end + 1; } assert.equal(next, 50 * MiB);
       assert.equal(await page.locator('#progress-value').innerText(), '100%'); assert.deepEqual(errors, []);
+      assert.equal(await page.locator('.fusion-transfer').count(), 0);
     });
   } finally { stopped = true; release(); await browser.close(); await new Promise(resolve => server.close(resolve)); fs.rmSync(syntheticDir, { recursive: true, force: true }); }
 }

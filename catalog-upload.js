@@ -75,7 +75,10 @@
         const node = field('intake-feedback');
         node.textContent = message;
         node.dataset.error = String(isError);
-        if (message && isError) revealIfOffscreen(node);
+        if (message && isError) {
+            revealIfOffscreen(node);
+            window.FusionTransfer?.warn(node);
+        }
     }
 
     function lock(value) {
@@ -149,6 +152,7 @@
             throw new Error('無法確認這個收件連結，請保留此頁稍後重試。');
         }
         model = data;
+        field('intake-file').dataset.maxBytes = data.maxFileBytes;
         showBrief(data);
         if (!data.verified) {
             showScreen('verify');
@@ -480,6 +484,7 @@
         delete panel.dataset.tone;
         progress.hidden = false;
         field('progress-percent').hidden = !total;
+        if (!total) window.FusionTransfer?.progress(field('progress-percent'), null);
         field('progress-title').textContent = total ? '正在上傳附件' : '正在送出資料';
         if (!total) {
             progress.removeAttribute('value');
@@ -488,6 +493,7 @@
             const percent = Math.min(99, Math.floor(current * 100 / total));
             progress.value = percent;
             field('progress-percent').textContent = percent + '%';
+            window.FusionTransfer?.progress(field('progress-percent'), percent);
             field('progress-label').textContent = '已確認 ' + (current ? displaySize(current) : '0 KB') + ' / ' + displaySize(total) + '。請勿關閉本頁。';
         }
     }
@@ -576,6 +582,7 @@
                 field('send-intake').textContent = '重試送出';
                 field('upload-progress').dataset.tone = 'warning';
                 field('progress-title').textContent = '尚未確認收件';
+                window.FusionTransfer?.progress(field('progress-percent'), null);
                 field('progress-value').hidden = !field('progress-value').hasAttribute('value');
                 field('progress-label').textContent = '已保留填寫內容與附件，可重試送出。';
                 announce(error.message, true);

@@ -96,6 +96,8 @@ test('工作台 2.0：跨頁操作、讀取範圍與自適應版面', async t =>
   const dock = label => page.locator('#workspace-dock').getByRole('button', { name: label, exact: true });
   const noOverflow = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.locator('[data-studio-finance]').getByText(/8,000/).waitFor();
+  assert.equal(await page.locator('[data-studio-finance] .studio-dial').last().textContent(), '40%');
+  assert.equal(await page.locator('[data-studio-inbox] .studio-dial').textContent(), '38%');
   await noOverflow();
   assert.equal(await page.locator('#workspace-dock').isVisible(), false);
   assert.equal(await page.locator('#studio-panels').getByText(/已完成封面/).count(), 0);
@@ -103,6 +105,15 @@ test('工作台 2.0：跨頁操作、讀取範圍與自適應版面', async t =>
   await snapshot(page, 'desktop');
   await page.locator('[data-studio-actions]').getByText('建立上傳連結').click();
   assert.deepEqual(await page.locator('[data-catalog-case]').evaluateAll(nodes => nodes.map(n => n.dataset.catalogCase)), ['r5']);
+  const progress = page.getByRole('progressbar', { name: '收件通過率' });
+  assert.equal(await progress.getAttribute('aria-valuenow'), '38');
+  await page.locator('[data-catalog-filter="all"]').click();
+  await snapshot(page, 'catalog');
+  await page.locator('#catalog-search').fill('第 01 組');
+  assert.equal(await progress.getAttribute('aria-valuenow'), '100');
+  await page.locator('#catalog-search').fill('沒有符合的小組');
+  assert.equal(await progress.count(), 0);
+  await page.locator('#catalog-search').fill('');
   await side('專案總覽').click();
   await page.locator('[data-step="pending"]').click();
   assert.equal(await page.locator('[data-catalog-case]').getAttribute('data-catalog-case'), 'r4');

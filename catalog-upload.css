@@ -50,7 +50,7 @@ h3, label, dt { font-size: .9375rem; font-weight: 700; }
     stroke-linejoin: round;
 }
 
-.shell { width: min(100% - 48px, 880px); margin-inline: auto; }
+.shell { width: min(100% - 48px, 936px); margin-inline: auto; }
 .masthead { border-bottom: 1px solid var(--line); background: #ffffffd9; }
 .masthead-inner, .brand, .private-label { display: flex; align-items: center; }
 .masthead-inner { min-height: 68px; justify-content: space-between; gap: 12px; padding-block: 10px; }
@@ -80,7 +80,7 @@ h3, label, dt { font-size: .9375rem; font-weight: 700; }
     grid-template-columns: minmax(0, 1fr);
     align-content: start;
     gap: 16px;
-    padding-block: clamp(18px, 4.4vw, 42px) 28px;
+    padding-block: clamp(18px, 3vw, 32px) 28px;
 }
 .brief, .workbench {
     min-width: 0;
@@ -90,39 +90,57 @@ h3, label, dt { font-size: .9375rem; font-weight: 700; }
     box-shadow: 0 2px 7px #1d1d1f08, 0 1px 2px #1d1d1f04;
 }
 .brief {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
     padding: var(--card-padding);
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 350px);
     gap: 18px;
     align-items: center;
-    background: linear-gradient(115deg, #fff, #eeeef0);
+    color: white;
+    background: linear-gradient(115deg, #1b1b1e, #38383c);
+    border: none;
+}
+.brief::before, .brief::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none; z-index: -1;
+}
+.brief::before {
+    background: linear-gradient(#fff1 1px, transparent 1px), linear-gradient(90deg,#fff1 1px, transparent 1px);
+    background-size: 29px 29px;
+    mask: linear-gradient(90deg, transparent 20%, black);
+}
+.brief::after {
+    background: url("./assets/fusion/FUSION_KeyVisual.svg") 60% 35% / cover no-repeat;
+    filter: grayscale(1); opacity: .24;
+    mask: linear-gradient(105deg, transparent 23%, black 90%);
 }
 .brief:has(.brief-facts[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .brief-content { min-width: 0; }
 .brief-context { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; }
-.brief-kicker {
-    color: var(--brand);
-    font-size: .875rem;
-    font-weight: 680;
+.brief-kicker { display: flex; align-items: center; gap: 10px; font-size: .875rem; font-weight: 650; }
+.brief-kicker::before {
+    content: ""; width: 24px; height: 12px; transform: skew(-24deg);
+    background: repeating-linear-gradient(90deg, currentColor 0 2px, transparent 2px 5px);
 }
-.brief h1 { font-size: clamp(1.68rem, 4vw, 2.35rem); letter-spacing: -.038em; text-wrap: balance; }
+.brief h1 { font-size: clamp(1.72rem, 4vw, 2.5rem); letter-spacing: -.038em; text-wrap: balance; }
 .group-label {
     padding: 3px 10px;
     border-radius: 999px;
-    background: #e7e7ea;
-    color: var(--ink);
+    background: #ffffff1f;
+    color: white;
     font-size: .8125rem;
     font-weight: 650;
     font-variant-numeric: tabular-nums;
 }
-.brief-caption { margin-top: 5px; color: var(--muted); font-size: .9375rem; }
+.brief-caption { margin-top: 6px; color: #ececef; font-size: .9375rem; }
 .brief-facts { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 8px; }
 .brief-facts:has(#deadline-fact[hidden]) { grid-template-columns: minmax(0, 1fr); }
-.fact { min-width: 0; padding: 11px 12px; border: 1px solid var(--line); border-radius: 15px; background: var(--tint); }
-.fact dt { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: .8125rem; }
+.fact { min-width: 0; padding: 12px 14px; border: 1px solid #ffffff38; border-radius: 13px; background: #1d1d1fcc; }
+.fact dt { display: flex; align-items: center; gap: 5px; color: #dedee1; font-size: .8125rem; }
 .fact dt .icon { width: 15px; height: 15px; }
 .fact dd { margin-top: 3px; font-weight: 710; font-size: .9375rem; font-variant-numeric: tabular-nums; }
-.fact-caption { display: block; color: var(--muted); font-size: .8125rem; font-weight: 500; }
+.fact-caption { display: block; color: #dedee1; font-size: .8125rem; font-weight: 500; }
 
 .steps {
     --rail-inset: 4px;
@@ -134,7 +152,7 @@ h3, label, dt { font-size: .9375rem; font-weight: 700; }
     margin: var(--card-padding) var(--card-padding) 0;
     padding: var(--rail-inset);
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: 14px;
     background: #f2f2f5;
     list-style: none;
 }
@@ -144,7 +162,7 @@ h3, label, dt { font-size: .9375rem; font-weight: 700; }
     inset-block: var(--rail-inset);
     inset-inline-start: var(--rail-inset);
     width: var(--step-width);
-    border-radius: inherit;
+    border-radius: 11px;
     border: 1px solid var(--line);
     background: var(--surface);
     box-shadow: 0 1px 3px #0000000f;
@@ -197,7 +215,7 @@ h3, label, dt { font-size: .9375rem; font-weight: 700; }
 .kicker { margin-bottom: 3px; color: var(--brand); font-size: .8125rem; font-weight: 700; }
 [data-tone="warning"] .kicker { color: var(--caution); }
 [data-tone="success"] .kicker { color: var(--positive); }
-.loader { width: 21px; height: 21px; border: 2px solid #d2d2d7; border-top-color: var(--brand); border-radius: 50%; }
+.loader { width: 25px; height: 25px; mask: url("./assets/fusion/mark.svg") center / contain no-repeat; background: var(--brand); }
 noscript { display: block; color: var(--muted); }
 
 .requirements-block, .latest-summary, .confirmation, .receipt, .progress-box {
@@ -350,7 +368,10 @@ input.code { min-width: 10ch; margin-top: 5px; font-variant-numeric: tabular-num
 .progress-heading { color: var(--brand); font-variant-numeric: tabular-nums; }
 .progress-box[data-tone="warning"] .progress-heading { color: var(--caution); }
 .progress-box p { margin-top: 6px; font-size: .875rem; }
-progress { display: block; width: 100%; height: 10px; margin-top: 8px; accent-color: var(--brand); }
+progress {
+    display: block; width: 100%; height: 14px; margin-top: 8px; accent-color: var(--brand);
+    mask: repeating-linear-gradient(to right, #000 0 4px, transparent 4px 6px);
+}
 
 .footer {
     display: flex;
@@ -398,8 +419,8 @@ progress { display: block; width: 100%; height: 10px; margin-top: 8px; accent-co
 @media (prefers-reduced-motion: no-preference) {
     .steps::before { transition: transform .24s cubic-bezier(.2, .75, .25, 1); }
     .screen:not([hidden]) { animation: arrive .18s ease-out both; }
-    .loader { animation: spin .85s linear infinite; }
+    .loader { animation: pulse 1.1s ease-in-out infinite alternate; }
     button, .file-button { transition: background-color .15s, border-color .15s; }
     @keyframes arrive { from { opacity: 0; transform: translateY(4px); } }
-    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes pulse { to { opacity: .55; transform: scale(.82); } }
 }

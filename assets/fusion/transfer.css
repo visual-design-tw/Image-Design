@@ -1,0 +1,25 @@
+.drop-target {
+    outline: 2px dashed currentColor;
+    outline-offset: 3px;
+    border-radius: 14px;
+    background-color: #1d1d1f0a;
+}
+.drop-note { display: block; grid-column: 1 / -1; font-size: 13px; color: #983718; }
+.fusion-transfer::before {
+    content: ""; display: inline-block; vertical-align: -.18em; width: 1.26em; aspect-ratio: 1; margin-inline-end: .45em;
+    background: radial-gradient(closest-side, currentColor 76%, transparent 78%),
+        repeating-conic-gradient(currentColor 0deg 15deg, transparent 15deg 30deg);
+    mask: radial-gradient(closest-side, transparent 34%, black 36% 99%, transparent 100%);
+    transform: rotate(var(--gear-angle));
+}
+@media (prefers-reduced-motion: no-preference) {
+    .fusion-transfer::before { transition: transform .32s cubic-bezier(.18,.64,.27,1); }
+    :is(.file-icon,.assignment-file-picker-icon) { transition: transform .18s ease-out; }
+    .drop-target :is(.file-icon,.assignment-file-picker-icon) { transform: scale(1.14) translateY(-2px); }
+    .receipt-check path { animation: check-join .32s cubic-bezier(.2,.7,.2,1) backwards; }
+    .receipt-check path + path { --offset: 6px -5px; animation-delay: 60ms; }
+    @keyframes check-join {
+        from { translate: var(--offset, -6px -4px); opacity: 0; }
+        75% { translate: 0 1px; }
+    }
+}
